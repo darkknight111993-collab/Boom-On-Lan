@@ -1,0 +1,2060 @@
+{
+  "schema_version": 2,
+  "mode": "step1",
+  "source_idb": "ca_unpacked.exe",
+  "class_count": 3,
+  "classes": [
+    {
+      "class": "CPrepareStage",
+      "rtti_ea": "0xE3D460",
+      "vtable_ea": "0xC53644",
+      "vtable_method_count": 45,
+      "init_funcs": [
+        "0x6CA170",
+        "0x6CBE14",
+        "0x6C36C7",
+        "0x6BE3A9",
+        "0x6C9F86",
+        "0x691EB5",
+        "0x6810EE",
+        "0x6BFCF5",
+        "0x6C1063",
+        "0x6BF406",
+        "0x6CBC96"
+      ],
+      "handler_funcs": [
+        "0x6CB7B6"
+      ],
+      "component_count": 26,
+      "components": [
+        {
+          "kind": "control",
+          "ea": "0x6CA2E5",
+          "func_ea": "0x6CA170",
+          "target_ctrl": "this + 12525",
+          "control_id": 3617,
+          "debug_name": "Button Auto Ready",
+          "sprite": "PRE_Bt_CheckBox",
+          "x": [
+            708,
+            719
+          ],
+          "y": [
+            516,
+            525
+          ],
+          "w": "auto",
+          "h": "auto",
+          "parent": "this",
+          "flags_1": "v144 &= ~0x10u",
+          "flags_2": "v145 |= 0x10u",
+          "post_calls": [],
+          "handlers": [
+            {
+              "func_ea": "0x6CB7B6",
+              "ea": "0x6CB9B0",
+              "callees": [
+                {
+                  "ea": "0x6CBA0D",
+                  "target_ea": "0x6C3A62",
+                  "name": "sub_6C3A62"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "control",
+          "ea": "0x6CA398",
+          "func_ea": "0x6CA170",
+          "target_ctrl": "this + 11991",
+          "control_id": 3500,
+          "debug_name": "Button Ready/Start",
+          "sprite": "PRE_Bt_Ready",
+          "x": [
+            500,
+            512
+          ],
+          "y": [
+            485,
+            494
+          ],
+          "w": "auto",
+          "h": "auto",
+          "parent": "this",
+          "flags_1": "v144 &= ~0x10u",
+          "flags_2": "v145 |= 0x20u",
+          "post_calls": [
+            {
+              "ea": "0x6CA3E2",
+              "func": "SetSprite",
+              "func_ea": "0xA70CA0",
+              "args": [
+                "v20"
+              ]
+            },
+            {
+              "ea": "0x6CA3FF",
+              "func": "SetButtonSound",
+              "func_ea": "0xA7A1A0",
+              "args": [
+                19
+              ]
+            },
+            {
+              "ea": "0x6CA40C",
+              "func": "SetEnableOrVisible",
+              "func_ea": "0xA7195B",
+              "args": [
+                0
+              ]
+            },
+            {
+              "ea": "0x6CA41B",
+              "func": "SetButtonSound",
+              "func_ea": "0xA7A1A0",
+              "args": [
+                -1
+              ]
+            },
+            {
+              "ea": "0x6CA49D",
+              "func": "sub_A7B51A",
+              "func_ea": "0xA7B51A",
+              "args": [
+                "(unsigned __int8 *)v21",
+                0,
+                0,
+                2,
+                "(int)v118",
+                "v119"
+              ]
+            },
+            {
+              "ea": "0x6CA4BA",
+              "func": "sub_A7A342",
+              "func_ea": "0xA7A342",
+              "args": [
+                1
+              ]
+            }
+          ],
+          "handlers": [
+            {
+              "func_ea": "0x6CB7B6",
+              "ea": "0x6CB9AB",
+              "callees": [
+                {
+                  "ea": "0x6CBA1C",
+                  "target_ea": "0x6C93B0",
+                  "name": "sub_6C93B0"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "control",
+          "ea": "0x6CA5A1",
+          "func_ea": "0x6CA170",
+          "target_ctrl": "v124",
+          "control_id": "v22 + 3400",
+          "debug_name": "Button Open/Close",
+          "sprite": [
+            "Prepare/PRE_Bt_Slot-Close",
+            "RPG/RPG_PRE_Bt_Slot-Close"
+          ],
+          "x": "v25",
+          "y": "v24",
+          "w": "auto",
+          "h": "auto",
+          "parent": "this",
+          "flags_1": [
+            "v144 |= 0x20u",
+            "v144 &= ~0x10u"
+          ],
+          "flags_2": "v145 |= 0x20u",
+          "post_calls": []
+        },
+        {
+          "kind": "control",
+          "ea": "0x6CA6BD",
+          "func_ea": "0x6CA170",
+          "target_ctrl": "i",
+          "control_id": "(int)(v124 + 825)",
+          "debug_name": "Button Team select",
+          "sprite": "v147",
+          "x": "sub_A21360((void *)v126)",
+          "y": "v123",
+          "w": "v121",
+          "h": "(int)v122",
+          "parent": "this",
+          "flags_1": "v144 &= ~0x10u",
+          "flags_2": "v145 |= 0x40u",
+          "post_calls": []
+        },
+        {
+          "kind": "control",
+          "ea": "0x6CA7D4",
+          "func_ea": "0x6CA170",
+          "target_ctrl": "i",
+          "control_id": "(int)v124 + 3350",
+          "debug_name": "Button Team select",
+          "sprite": "v147",
+          "x": "sub_A21360((void *)v126)",
+          "y": "(int)v122",
+          "w": "v121",
+          "h": "v123",
+          "parent": "this",
+          "flags_1": null,
+          "flags_2": null,
+          "post_calls": []
+        },
+        {
+          "kind": "control",
+          "ea": "0x6CA8C2",
+          "func_ea": "0x6CA170",
+          "target_ctrl": "this + 12169",
+          "control_id": 3002,
+          "debug_name": "Button for map select",
+          "sprite": "PRE_Bt_Selectmap",
+          "x": [
+            636,
+            646
+          ],
+          "y": [
+            421,
+            428
+          ],
+          "w": "auto",
+          "h": "auto",
+          "parent": "this",
+          "flags_1": [
+            "v144 |= 0x20u",
+            "v144 &= ~0x10u"
+          ],
+          "flags_2": "v145 |= 0x20u",
+          "post_calls": [
+            {
+              "ea": "0x6CA8D0",
+              "func": "SetButtonSound",
+              "func_ea": "0xA7A1A0",
+              "args": [
+                23
+              ]
+            },
+            {
+              "ea": "0x6CA8EB",
+              "func": "SetEnableOrVisible",
+              "func_ea": "0xA7195B",
+              "args": [
+                0
+              ]
+            }
+          ],
+          "handlers": [
+            {
+              "func_ea": "0x6CB7B6",
+              "ea": "0x6CB91E",
+              "callees": [
+                {
+                  "ea": "0x6CB985",
+                  "target_ea": "0x6BE40F",
+                  "name": "sub_6BE40F"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "control",
+          "ea": "0x6CA9A1",
+          "func_ea": "0x6CA170",
+          "target_ctrl": "this + 12347",
+          "control_id": 3003,
+          "debug_name": "Button for RoomInfo Change",
+          "sprite": "PRE_Bt_Roominfo",
+          "x": [
+            674,
+            344
+          ],
+          "y": [
+            49,
+            61
+          ],
+          "w": "auto",
+          "h": "auto",
+          "parent": "this",
+          "flags_1": [
+            "v144 |= 0x20u",
+            "v144 &= ~0x10u"
+          ],
+          "flags_2": "v145 |= 0x20u",
+          "post_calls": [
+            {
+              "ea": "0x6CA9AF",
+              "func": "SetButtonSound",
+              "func_ea": "0xA7A1A0",
+              "args": [
+                23
+              ]
+            },
+            {
+              "ea": "0x6CA9CA",
+              "func": "SetEnableOrVisible",
+              "func_ea": "0xA7195B",
+              "args": [
+                0
+              ]
+            },
+            {
+              "ea": "0x6CA9E0",
+              "func": "SetEnableOrVisible",
+              "func_ea": "0xA7195B",
+              "args": [
+                0
+              ]
+            },
+            {
+              "ea": "0x6CA9FC",
+              "func": "SetEnableOrVisible",
+              "func_ea": "0xA7195B",
+              "args": [
+                0
+              ]
+            }
+          ],
+          "handlers": [
+            {
+              "func_ea": "0x6CB7B6",
+              "ea": "0x6CB926",
+              "callees": [
+                {
+                  "ea": "0x6CB976",
+                  "target_ea": "0x6CB78F",
+                  "name": "sub_6CB78F"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "control",
+          "ea": "0x6CAAF8",
+          "func_ea": "0x6CA170",
+          "target_ctrl": "v126",
+          "control_id": "i + 3100",
+          "debug_name": "Button Char select",
+          "sprite": "v147",
+          "x": "sub_A21360(v47)",
+          "y": "(int)v122",
+          "w": "v121",
+          "h": "v123",
+          "parent": "this",
+          "flags_1": "v144 |= 0x20u",
+          "flags_2": "v145 |= 0x40u",
+          "post_calls": []
+        },
+        {
+          "kind": "control",
+          "ea": "0x6CAE0E",
+          "func_ea": "0x6CA170",
+          "target_ctrl": "this + 6829",
+          "control_id": 3200,
+          "debug_name": "Button Char select",
+          "sprite": [
+            "Prepare/S_Selrandom",
+            "Prepare/PRE_SelChar_SFS"
+          ],
+          "x": "sub_A21360(this + 17445)",
+          "y": "(int)v122",
+          "w": "v121",
+          "h": "v123",
+          "parent": "this",
+          "flags_1": null,
+          "flags_2": null,
+          "post_calls": [
+            {
+              "ea": "0x6CAE1C",
+              "func": "SetButtonStateA",
+              "func_ea": "0xA7A177",
+              "args": [
+                1
+              ]
+            },
+            {
+              "ea": "0x6CAE2B",
+              "func": "SetButtonStateB",
+              "func_ea": "0xA7A187",
+              "args": [
+                100,
+                1
+              ]
+            },
+            {
+              "ea": "0x6CAF09",
+              "func": "SetEnableOrVisible",
+              "func_ea": "0xA7195B",
+              "args": [
+                0
+              ]
+            }
+          ],
+          "handlers": [
+            {
+              "func_ea": "0x6CB7B6",
+              "ea": "0x6CB92E",
+              "callees": [
+                {
+                  "ea": "0x6CB967",
+                  "target_ea": "0x6C0585",
+                  "name": "sub_6C0585"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "edit_or_msgview",
+          "ea": "0x6CB03C",
+          "func_ea": "0x6CA170",
+          "target_ctrl": "this + 12703",
+          "control_id": 3050,
+          "debug_name": "Check Img",
+          "sprite": "Prepare/PRE_Img",
+          "x": 800,
+          "y": 600,
+          "w": 40,
+          "h": 48,
+          "parent": "this",
+          "flags_1": "v134 &= ~0x10u",
+          "flags_2": null,
+          "post_calls": [
+            {
+              "ea": "0x6CB060",
+              "func": "sub_A802B2",
+              "func_ea": "0xA802B2",
+              "args": [
+                "Shadow/Shadow",
+                21
+              ]
+            }
+          ],
+          "max_len": 4
+        },
+        {
+          "kind": "edit_or_msgview",
+          "ea": "0x6CB098",
+          "func_ea": "0x6CA170",
+          "target_ctrl": "this + 12808",
+          "control_id": 3051,
+          "debug_name": null,
+          "sprite": null,
+          "x": null,
+          "y": null,
+          "w": null,
+          "h": null,
+          "parent": null,
+          "flags_1": null,
+          "flags_2": null,
+          "post_calls": [
+            {
+              "ea": "0x6CB0B7",
+              "func": "sub_A802B2",
+              "func_ea": "0xA802B2",
+              "args": [
+                "Shadow/Shadow",
+                21
+              ]
+            }
+          ],
+          "max_len": 5
+        },
+        {
+          "kind": "edit_or_msgview",
+          "ea": "0x6CB0EF",
+          "func_ea": "0x6CA170",
+          "target_ctrl": "this + 12913",
+          "control_id": 3052,
+          "debug_name": null,
+          "sprite": null,
+          "x": null,
+          "y": null,
+          "w": null,
+          "h": null,
+          "parent": null,
+          "flags_1": null,
+          "flags_2": null,
+          "post_calls": [
+            {
+              "ea": "0x6CB10E",
+              "func": "sub_A802B2",
+              "func_ea": "0xA802B2",
+              "args": [
+                "Shadow/Shadow",
+                22
+              ]
+            }
+          ],
+          "max_len": 6
+        },
+        {
+          "kind": "edit_or_msgview",
+          "ea": "0x6CB17B",
+          "func_ea": "0x6CA170",
+          "target_ctrl": "this + 13018",
+          "control_id": 3053,
+          "debug_name": null,
+          "sprite": null,
+          "x": 800,
+          "y": 600,
+          "w": 31,
+          "h": 35,
+          "parent": null,
+          "flags_1": null,
+          "flags_2": null,
+          "post_calls": [
+            {
+              "ea": "0x6CB19A",
+              "func": "sub_A802B2",
+              "func_ea": "0xA802B2",
+              "args": [
+                "Shadow/Shadow",
+                23
+              ]
+            }
+          ],
+          "max_len": 7
+        },
+        {
+          "kind": "edit_or_msgview",
+          "ea": "0x6CB1D2",
+          "func_ea": "0x6CA170",
+          "target_ctrl": "this + 13123",
+          "control_id": 3054,
+          "debug_name": null,
+          "sprite": null,
+          "x": null,
+          "y": null,
+          "w": null,
+          "h": null,
+          "parent": null,
+          "flags_1": null,
+          "flags_2": null,
+          "post_calls": [
+            {
+              "ea": "0x6CB1F1",
+              "func": "sub_A802B2",
+              "func_ea": "0xA802B2",
+              "args": [
+                "Shadow/Shadow",
+                23
+              ]
+            }
+          ],
+          "max_len": 8
+        },
+        {
+          "kind": "edit_or_msgview",
+          "ea": "0x6CB229",
+          "func_ea": "0x6CA170",
+          "target_ctrl": "this + 13228",
+          "control_id": 3055,
+          "debug_name": null,
+          "sprite": null,
+          "x": null,
+          "y": null,
+          "w": null,
+          "h": null,
+          "parent": null,
+          "flags_1": null,
+          "flags_2": null,
+          "post_calls": [
+            {
+              "ea": "0x6CB248",
+              "func": "sub_A802B2",
+              "func_ea": "0xA802B2",
+              "args": [
+                "Shadow/Shadow",
+                24
+              ]
+            }
+          ],
+          "max_len": 9
+        },
+        {
+          "kind": "control",
+          "ea": "0x6CB2E5",
+          "func_ea": "0x6CA170",
+          "target_ctrl": "this + 15155",
+          "control_id": 3618,
+          "debug_name": "Button PresentBomb",
+          "sprite": "Lobby/LB_Bt_Present",
+          "x": 551,
+          "y": 440,
+          "w": "auto",
+          "h": "auto",
+          "parent": "this",
+          "flags_1": [
+            "v144 &= ~0x10u",
+            "v144 |= 0x20u"
+          ],
+          "flags_2": null,
+          "post_calls": [
+            {
+              "ea": "0x6CB2F3",
+              "func": "SetButtonSound",
+              "func_ea": "0xA7A1A0",
+              "args": [
+                23
+              ]
+            },
+            {
+              "ea": "0x6CB300",
+              "func": "SetTooltipOrProp",
+              "func_ea": "0xA7128D",
+              "args": [
+                0
+              ]
+            }
+          ],
+          "handlers": [
+            {
+              "func_ea": "0x6CB7B6",
+              "ea": "0x6CB9B3",
+              "callees": [
+                {
+                  "ea": "0x6CB9FA",
+                  "target_ea": "0x8E7DD6",
+                  "name": "sub_8E7DD6"
+                },
+                {
+                  "ea": "0x6CBA01",
+                  "target_ea": "0x6587B8",
+                  "name": "sub_6587B8"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "control",
+          "ea": "0x6CB375",
+          "func_ea": "0x6CA170",
+          "target_ctrl": "this + 15333",
+          "control_id": 3619,
+          "debug_name": "Button CAPointPresent",
+          "sprite": "Lobby/LB_Bt_Present",
+          "x": 551,
+          "y": 440,
+          "w": "auto",
+          "h": "auto",
+          "parent": "this",
+          "flags_1": [
+            "v144 &= ~0x10u",
+            "v144 |= 0x20u"
+          ],
+          "flags_2": null,
+          "post_calls": [
+            {
+              "ea": "0x6CB383",
+              "func": "SetButtonSound",
+              "func_ea": "0xA7A1A0",
+              "args": [
+                23
+              ]
+            },
+            {
+              "ea": "0x6CB390",
+              "func": "SetVisible2",
+              "func_ea": "0xA71989",
+              "args": [
+                0
+              ]
+            }
+          ],
+          "handlers": [
+            {
+              "func_ea": "0x6CB7B6",
+              "ea": "0x6CB9B6",
+              "callees": [
+                {
+                  "ea": "0x6CB9C3",
+                  "target_ea": "0x61DDC0",
+                  "name": "sub_61DDC0"
+                },
+                {
+                  "ea": "0x6CB9DB",
+                  "target_ea": "0xA707F2",
+                  "name": "sub_A707F2"
+                },
+                {
+                  "ea": "0x6CB9EA",
+                  "target_ea": "0x61D9BE",
+                  "name": "sub_61D9BE"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "control",
+          "ea": "0x6CB40D",
+          "func_ea": "0x6CA170",
+          "target_ctrl": "this + 15511",
+          "control_id": 3620,
+          "debug_name": "Hide",
+          "sprite": "Lobby/LB_Bt_PresentBomb_Bt00",
+          "x": 597,
+          "y": 367,
+          "w": "auto",
+          "h": "auto",
+          "parent": "this",
+          "flags_1": [
+            "v144 &= ~0x10u",
+            "v144 |= 0x20u"
+          ],
+          "flags_2": null,
+          "post_calls": [
+            {
+              "ea": "0x6CB41B",
+              "func": "SetVisible2",
+              "func_ea": "0xA71989",
+              "args": [
+                0
+              ]
+            }
+          ],
+          "handlers": [
+            {
+              "func_ea": "0x6CB7B6",
+              "ea": "0x6CB8FE",
+              "callees": []
+            }
+          ]
+        },
+        {
+          "kind": "control",
+          "ea": "0x6CB498",
+          "func_ea": "0x6CA170",
+          "target_ctrl": "this + 15689",
+          "control_id": 3621,
+          "debug_name": "Show",
+          "sprite": "Lobby/LB_Bt_PresentBomb_Bt01",
+          "x": 597,
+          "y": 464,
+          "w": "auto",
+          "h": "auto",
+          "parent": "this",
+          "flags_1": [
+            "v144 &= ~0x10u",
+            "v144 |= 0x20u"
+          ],
+          "flags_2": null,
+          "post_calls": [
+            {
+              "ea": "0x6CB4A6",
+              "func": "SetVisible2",
+              "func_ea": "0xA71989",
+              "args": [
+                0
+              ]
+            }
+          ],
+          "handlers": [
+            {
+              "func_ea": "0x6CB7B6",
+              "ea": "0x6CBAE6",
+              "callees": []
+            }
+          ]
+        },
+        {
+          "kind": "control",
+          "ea": "0x6CB54D",
+          "func_ea": "0x6CA170",
+          "target_ctrl": "this + 15868",
+          "control_id": 3626,
+          "debug_name": "Button ExpPointPresent",
+          "sprite": "Lobby/LB_Bt_Present",
+          "x": 551,
+          "y": 440,
+          "w": "auto",
+          "h": "auto",
+          "parent": "this",
+          "flags_1": [
+            "v144 &= ~0x10u",
+            "v144 |= 0x20u"
+          ],
+          "flags_2": null,
+          "post_calls": [
+            {
+              "ea": "0x6CB55B",
+              "func": "SetButtonSound",
+              "func_ea": "0xA7A1A0",
+              "args": [
+                23
+              ]
+            },
+            {
+              "ea": "0x6CB568",
+              "func": "SetVisible2",
+              "func_ea": "0xA71989",
+              "args": [
+                0
+              ]
+            }
+          ],
+          "handlers": [
+            {
+              "func_ea": "0x6CB7B6",
+              "ea": "0x6CBA54",
+              "callees": [
+                {
+                  "ea": "0x6CBA54",
+                  "target_ea": "0x4EC4CD",
+                  "name": "sub_4EC4CD"
+                },
+                {
+                  "ea": "0x6CBA6C",
+                  "target_ea": "0xA707F2",
+                  "name": "sub_A707F2"
+                },
+                {
+                  "ea": "0x6CBA7B",
+                  "target_ea": "0x4EC451",
+                  "name": "sub_4EC451"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "control",
+          "ea": "0x6CB5E3",
+          "func_ea": "0x6CA170",
+          "target_ctrl": "this + 16046",
+          "control_id": 3627,
+          "debug_name": "Exp Hide",
+          "sprite": "Lobby/LB_Bt_PresentBomb_Bt00",
+          "x": 597,
+          "y": 367,
+          "w": "auto",
+          "h": "auto",
+          "parent": "this",
+          "flags_1": [
+            "v144 &= ~0x10u",
+            "v144 |= 0x20u"
+          ],
+          "flags_2": null,
+          "post_calls": [
+            {
+              "ea": "0x6CB5F1",
+              "func": "SetVisible2",
+              "func_ea": "0xA71989",
+              "args": [
+                0
+              ]
+            }
+          ],
+          "handlers": [
+            {
+              "func_ea": "0x6CB7B6",
+              "ea": "0x6CBA8D",
+              "callees": [
+                {
+                  "ea": "0x6CBAAD",
+                  "target_ea": "0xA71989",
+                  "name": "sub_A71989"
+                },
+                {
+                  "ea": "0x6CBA99",
+                  "target_ea": "0xA70CC3",
+                  "name": "sub_A70CC3"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "control",
+          "ea": "0x6CB66C",
+          "func_ea": "0x6CA170",
+          "target_ctrl": "this + 16224",
+          "control_id": 3628,
+          "debug_name": "Exp Show",
+          "sprite": "Lobby/LB_Bt_PresentBomb_Bt01",
+          "x": 597,
+          "y": 464,
+          "w": "auto",
+          "h": "auto",
+          "parent": "this",
+          "flags_1": [
+            "v144 &= ~0x10u",
+            "v144 |= 0x20u"
+          ],
+          "flags_2": null,
+          "post_calls": [
+            {
+              "ea": "0x6CB67A",
+              "func": "SetVisible2",
+              "func_ea": "0xA71989",
+              "args": [
+                0
+              ]
+            }
+          ],
+          "handlers": [
+            {
+              "func_ea": "0x6CB7B6",
+              "ea": "0x6CBAC0",
+              "callees": [
+                {
+                  "ea": "0x6CBADC",
+                  "target_ea": "0xA71989",
+                  "name": "sub_A71989"
+                },
+                {
+                  "ea": "0x6CBACC",
+                  "target_ea": "0xA70CC3",
+                  "name": "sub_A70CC3"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "control",
+          "ea": "0x6CB726",
+          "func_ea": "0x6CA170",
+          "target_ctrl": "this + 16403",
+          "control_id": 3629,
+          "debug_name": "Button PCRoomQuest",
+          "sprite": "Dialog/LB_Bt_PCroom",
+          "x": 25,
+          "y": 41,
+          "w": "auto",
+          "h": "auto",
+          "parent": "this",
+          "flags_1": [
+            "v144 &= ~0x10u",
+            "v144 |= 0x20u"
+          ],
+          "flags_2": null,
+          "post_calls": [
+            {
+              "ea": "0x6CB747",
+              "func": "SetTooltipOrProp",
+              "func_ea": "0xA7128D",
+              "args": [
+                "v113"
+              ]
+            }
+          ],
+          "handlers": [
+            {
+              "func_ea": "0x6CB7B6",
+              "ea": "0x6CBB2C",
+              "callees": [
+                {
+                  "ea": "0x6CBB2C",
+                  "target_ea": "0x4015E9",
+                  "name": "sub_4015E9"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "control",
+          "ea": "0x6CC1E3",
+          "func_ea": "0x6CBE14",
+          "via_helper": "0x68442C",
+          "target_ctrl": "this + 4414",
+          "post_calls": [],
+          "debug_name": "Button Shout",
+          "sprite": "&a4",
+          "x": 398,
+          "y": 520,
+          "w": "auto",
+          "h": "auto",
+          "parent": "(int)this",
+          "flags_1": "v15 &= ~0x10u",
+          "flags_2": "v16 |= 0x20u",
+          "control_id": 27000
+        },
+        {
+          "kind": "edit_or_msgview",
+          "ea": "0x6CCAF7",
+          "func_ea": "0x6CBE14",
+          "target_ctrl": "this + 66484",
+          "control_id": 3625,
+          "debug_name": "dword_C10540",
+          "sprite": null,
+          "x": 0,
+          "y": 0,
+          "w": 144,
+          "h": 105,
+          "parent": "this",
+          "flags_1": [
+            "v61 &= ~0x10u",
+            "v61 |= 0x20u"
+          ],
+          "flags_2": null,
+          "post_calls": []
+        },
+        {
+          "kind": "control",
+          "ea": "0x6CA08C",
+          "func_ea": "0x6C9F86",
+          "target_ctrl": "v12",
+          "control_id": "v2 + 3600",
+          "debug_name": "kIdBtGiveHeartPoint",
+          "sprite": "Prepare/HeartPoint_Bt_Vote",
+          "x": "v5 + 3",
+          "y": "v4 + 123",
+          "w": "auto",
+          "h": "auto",
+          "parent": "(int)this",
+          "flags_1": [
+            "v15 |= 0x20u",
+            "v15 &= ~0x10u"
+          ],
+          "flags_2": "v16 |= 0x20u",
+          "post_calls": [
+            {
+              "ea": "0x6CA09A",
+              "func": "SetVisible2",
+              "func_ea": "0xA71989",
+              "args": [
+                0
+              ]
+            }
+          ]
+        }
+      ],
+      "handlers_by_id": {
+        "3621": [
+          {
+            "func_ea": "0x6CB7B6",
+            "ea": "0x6CBAE6",
+            "callees": []
+          }
+        ],
+        "3622": [
+          {
+            "func_ea": "0x6CB7B6",
+            "ea": "0x6CBAFA",
+            "callees": [
+              {
+                "ea": "0x6CBAFA",
+                "target_ea": "0x678B1C",
+                "name": "sub_678B1C"
+              }
+            ]
+          }
+        ],
+        "3623": [
+          {
+            "func_ea": "0x6CB7B6",
+            "ea": "0x6CBB0A",
+            "callees": [
+              {
+                "ea": "0x6CBB0A",
+                "target_ea": "0x67545C",
+                "name": "sub_67545C"
+              }
+            ]
+          }
+        ],
+        "3624": [
+          {
+            "func_ea": "0x6CB7B6",
+            "ea": "0x6CBB1A",
+            "callees": [
+              {
+                "ea": "0x6CBB1A",
+                "target_ea": "0x675482",
+                "name": "sub_675482"
+              }
+            ]
+          }
+        ],
+        "3626": [
+          {
+            "func_ea": "0x6CB7B6",
+            "ea": "0x6CBA54",
+            "callees": [
+              {
+                "ea": "0x6CBA54",
+                "target_ea": "0x4EC4CD",
+                "name": "sub_4EC4CD"
+              },
+              {
+                "ea": "0x6CBA6C",
+                "target_ea": "0xA707F2",
+                "name": "sub_A707F2"
+              },
+              {
+                "ea": "0x6CBA7B",
+                "target_ea": "0x4EC451",
+                "name": "sub_4EC451"
+              }
+            ]
+          }
+        ],
+        "3627": [
+          {
+            "func_ea": "0x6CB7B6",
+            "ea": "0x6CBA8D",
+            "callees": [
+              {
+                "ea": "0x6CBAAD",
+                "target_ea": "0xA71989",
+                "name": "sub_A71989"
+              },
+              {
+                "ea": "0x6CBA99",
+                "target_ea": "0xA70CC3",
+                "name": "sub_A70CC3"
+              }
+            ]
+          }
+        ],
+        "3628": [
+          {
+            "func_ea": "0x6CB7B6",
+            "ea": "0x6CBAC0",
+            "callees": [
+              {
+                "ea": "0x6CBADC",
+                "target_ea": "0xA71989",
+                "name": "sub_A71989"
+              },
+              {
+                "ea": "0x6CBACC",
+                "target_ea": "0xA70CC3",
+                "name": "sub_A70CC3"
+              }
+            ]
+          }
+        ],
+        "3629": [
+          {
+            "func_ea": "0x6CB7B6",
+            "ea": "0x6CBB2C",
+            "callees": [
+              {
+                "ea": "0x6CBB2C",
+                "target_ea": "0x4015E9",
+                "name": "sub_4015E9"
+              }
+            ]
+          }
+        ],
+        "3620": [
+          {
+            "func_ea": "0x6CB7B6",
+            "ea": "0x6CB8FE",
+            "callees": []
+          }
+        ],
+        "3500": [
+          {
+            "func_ea": "0x6CB7B6",
+            "ea": "0x6CB9AB",
+            "callees": [
+              {
+                "ea": "0x6CBA1C",
+                "target_ea": "0x6C93B0",
+                "name": "sub_6C93B0"
+              }
+            ]
+          }
+        ],
+        "3617": [
+          {
+            "func_ea": "0x6CB7B6",
+            "ea": "0x6CB9B0",
+            "callees": [
+              {
+                "ea": "0x6CBA0D",
+                "target_ea": "0x6C3A62",
+                "name": "sub_6C3A62"
+              }
+            ]
+          }
+        ],
+        "3618": [
+          {
+            "func_ea": "0x6CB7B6",
+            "ea": "0x6CB9B3",
+            "callees": [
+              {
+                "ea": "0x6CB9FA",
+                "target_ea": "0x8E7DD6",
+                "name": "sub_8E7DD6"
+              },
+              {
+                "ea": "0x6CBA01",
+                "target_ea": "0x6587B8",
+                "name": "sub_6587B8"
+              }
+            ]
+          }
+        ],
+        "3619": [
+          {
+            "func_ea": "0x6CB7B6",
+            "ea": "0x6CB9B6",
+            "callees": [
+              {
+                "ea": "0x6CB9C3",
+                "target_ea": "0x61DDC0",
+                "name": "sub_61DDC0"
+              },
+              {
+                "ea": "0x6CB9DB",
+                "target_ea": "0xA707F2",
+                "name": "sub_A707F2"
+              },
+              {
+                "ea": "0x6CB9EA",
+                "target_ea": "0x61D9BE",
+                "name": "sub_61D9BE"
+              }
+            ]
+          }
+        ],
+        "3002": [
+          {
+            "func_ea": "0x6CB7B6",
+            "ea": "0x6CB91E",
+            "callees": [
+              {
+                "ea": "0x6CB985",
+                "target_ea": "0x6BE40F",
+                "name": "sub_6BE40F"
+              }
+            ]
+          }
+        ],
+        "3003": [
+          {
+            "func_ea": "0x6CB7B6",
+            "ea": "0x6CB926",
+            "callees": [
+              {
+                "ea": "0x6CB976",
+                "target_ea": "0x6CB78F",
+                "name": "sub_6CB78F"
+              }
+            ]
+          }
+        ],
+        "3200": [
+          {
+            "func_ea": "0x6CB7B6",
+            "ea": "0x6CB92E",
+            "callees": [
+              {
+                "ea": "0x6CB967",
+                "target_ea": "0x6C0585",
+                "name": "sub_6C0585"
+              }
+            ]
+          }
+        ]
+      },
+      "sprite_refs": [
+        "Character/CaptainFlag",
+        "Dialog/LB_Bt_PCroom",
+        "Etc/BtSpeaker_Speaker",
+        "Etc/ChaInfo_Random_SFS",
+        "Etc/ChaInfo_Random_SFS_Event",
+        "Etc/Dlg_Opacity",
+        "Etc/FireSessionIcon",
+        "Etc/Room_Num",
+        "Etc/SpecialRoomChar",
+        "GlobalUI/Glob_ToolTip",
+        "Lobby/LB_Bt_Present",
+        "Lobby/LB_Bt_PresentBomb_Bt00",
+        "Lobby/LB_Bt_PresentBomb_Bt01",
+        "Prepare/CAStageMonster_EBSLogo",
+        "Prepare/HeartPoint_Bt_Vote",
+        "Prepare/PRE_Ability",
+        "Prepare/PRE_Bt_Slot-Close",
+        "Prepare/PRE_Bt_Slot-Open",
+        "Prepare/PRE_Img",
+        "Prepare/PRE_SelChar_SFS",
+        "Prepare/PRE_SelTeam-4_%02d",
+        "Prepare/PRE_SelTeam-4_00",
+        "Prepare/PRE_SelTeam-4_01",
+        "Prepare/PRE_SelTeam-4_02",
+        "Prepare/PRE_SelTeam-4_03",
+        "Prepare/PRE_SelTeam-Basic%02d",
+        "Prepare/PRE_SelTeamClover_00",
+        "Prepare/PRE_SelTeamClover_01",
+        "Prepare/Pre_ImgTM",
+        "Prepare/S_Selrandom",
+        "RPG/RPG_PRE_Bt_Slot-Close",
+        "RPG/RPG_PRE_Img",
+        "Shadow/Shadow",
+        "Shop/NewGlyph",
+        "etc/SelCharLocked"
+      ]
+    },
+    {
+      "class": "CMapSelectDialog",
+      "rtti_ea": "0xE33F44",
+      "vtable_ea": "0xC478CC",
+      "vtable_method_count": 45,
+      "init_funcs": [
+        "0x648692",
+        "0x648F3F",
+        "0x6483D8",
+        "0x647878",
+        "0x6482D2"
+      ],
+      "handler_funcs": [
+        "0x647E05",
+        "0x648657",
+        "0x64784C",
+        "0x6483F9",
+        "0x647F38",
+        "0x64B075",
+        "0x64864E",
+        "0x647A6F"
+      ],
+      "component_count": 11,
+      "components": [
+        {
+          "kind": "dialog",
+          "ea": "0x6487B3",
+          "func_ea": "0x648692",
+          "target_ctrl": "this",
+          "control_id": null,
+          "debug_name": "Select Map",
+          "sprite": "(unsigned int)v2",
+          "x": "auto",
+          "y": "auto",
+          "w": "auto",
+          "h": "auto",
+          "parent": "sub_8F88C5((_DWORD *)dword_E60838)",
+          "flags_1": null,
+          "flags_2": null,
+          "post_calls": []
+        },
+        {
+          "kind": "control",
+          "ea": "0x64901C",
+          "func_ea": "0x648F3F",
+          "target_ctrl": "this + 236",
+          "control_id": 1200,
+          "debug_name": "List Available Button",
+          "sprite": "Prepare/Dlg_PRE-SelMapBt_ListAvailable",
+          "x": [
+            223,
+            193
+          ],
+          "y": 65,
+          "w": "auto",
+          "h": "auto",
+          "parent": "this",
+          "flags_1": "v78 &= ~0x10u",
+          "flags_2": null,
+          "post_calls": []
+        },
+        {
+          "kind": "control",
+          "ea": "0x6490A6",
+          "func_ea": "0x648F3F",
+          "target_ctrl": "this + 236",
+          "control_id": 1202,
+          "debug_name": "List Cleared Button",
+          "sprite": "MyInfo/MP_DigRANKBt_ClearMap",
+          "x": [
+            223,
+            193
+          ],
+          "y": 65,
+          "w": "auto",
+          "h": "auto",
+          "parent": "this",
+          "flags_1": "v78 &= ~0x10u",
+          "flags_2": null,
+          "post_calls": []
+        },
+        {
+          "kind": "control",
+          "ea": "0x649131",
+          "func_ea": "0x648F3F",
+          "target_ctrl": "this + 948",
+          "control_id": 1201,
+          "debug_name": "List All Button",
+          "sprite": "Prepare/Dlg_PRE-SelMapBt_ListAll",
+          "x": [
+            363,
+            319
+          ],
+          "y": 65,
+          "w": "auto",
+          "h": "auto",
+          "parent": "this",
+          "flags_1": "v78 &= ~0x10u",
+          "flags_2": null,
+          "post_calls": []
+        },
+        {
+          "kind": "control",
+          "ea": "0x649280",
+          "func_ea": "0x648F3F",
+          "target_ctrl": "v23",
+          "control_id": "v62 + 1600",
+          "debug_name": "Select Map Bar Button",
+          "sprite": [
+            "Prepare/Dlg_PRE-SelMapBar_Renew",
+            "Prepare/Dlg_PRE-SelMapBar"
+          ],
+          "x": 195,
+          "y": "v61",
+          "w": "auto",
+          "h": "auto",
+          "parent": "this",
+          "flags_1": [
+            "v78 &= ~0x10u",
+            "v78 |= 0x20u"
+          ],
+          "flags_2": null,
+          "post_calls": [
+            {
+              "ea": "0x64928C",
+              "func": "SetButtonStateB",
+              "func_ea": "0xA7A187",
+              "args": [
+                98,
+                1
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "control",
+          "ea": "0x649331",
+          "func_ea": "0x648F3F",
+          "target_ctrl": "v28",
+          "control_id": "v62 + 1800",
+          "debug_name": "Select Map List Tree",
+          "sprite": null,
+          "x": 193,
+          "y": "v61",
+          "w": 21,
+          "h": 14,
+          "parent": "this",
+          "flags_1": [
+            "v78 &= ~0x10u",
+            "v78 |= 0x20u"
+          ],
+          "flags_2": null,
+          "post_calls": []
+        },
+        {
+          "kind": "control",
+          "ea": "0x6493F6",
+          "func_ea": "0x648F3F",
+          "target_ctrl": "v31",
+          "control_id": "v59 + 3000",
+          "debug_name": "Book Mark Button",
+          "sprite": null,
+          "x": 427,
+          "y": "v62",
+          "w": 21,
+          "h": 21,
+          "parent": "this",
+          "flags_1": [
+            "v78 &= ~0x10u",
+            "v78 |= 0x20u"
+          ],
+          "flags_2": null,
+          "post_calls": [
+            {
+              "ea": "0x649400",
+              "func": "SetVisible2",
+              "func_ea": "0xA71989",
+              "args": [
+                0
+              ]
+            },
+            {
+              "ea": "0x64940B",
+              "func": "SetButtonStateB",
+              "func_ea": "0xA7A187",
+              "args": [
+                98,
+                1
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "control",
+          "ea": "0x649501",
+          "func_ea": "0x648F3F",
+          "target_ctrl": "this + 46560",
+          "control_id": 1,
+          "debug_name": "Ok Button",
+          "sprite": "Etc/BtOk",
+          "x": [
+            160,
+            126,
+            189
+          ],
+          "y": 447,
+          "w": "auto",
+          "h": "auto",
+          "parent": "this",
+          "flags_1": "v78 &= ~0x10u",
+          "flags_2": null,
+          "post_calls": [],
+          "handlers": [
+            {
+              "func_ea": "0x647F38",
+              "ea": "0x6478DF",
+              "callees": [
+                {
+                  "ea": "0x6478ED",
+                  "target_ea": null,
+                  "name": "*(int (__thiscall **)(_BYTE *))(*((_DWORD *)v3 + 12370) + 84)"
+                },
+                {
+                  "ea": null,
+                  "target_ea": null,
+                  "name": "LOBYTE"
+                },
+                {
+                  "ea": "0x647903",
+                  "target_ea": null,
+                  "name": "*(int (__thiscall **)(_BYTE *, _DWORD))(*((_DWORD *)v3 + 12370) + 12)"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "control",
+          "ea": "0x6495A7",
+          "func_ea": "0x648F3F",
+          "target_ctrl": "this + 47272",
+          "control_id": 2,
+          "debug_name": "Cancel Button",
+          "sprite": "Etc/BtCancel",
+          "x": [
+            277,
+            242
+          ],
+          "y": 447,
+          "w": "auto",
+          "h": "auto",
+          "parent": "this",
+          "flags_1": "v78 &= ~0x10u",
+          "flags_2": null,
+          "post_calls": [],
+          "handlers": [
+            {
+              "func_ea": "0x647F38",
+              "ea": "0x6478F3",
+              "callees": [
+                {
+                  "ea": null,
+                  "target_ea": null,
+                  "name": "LOBYTE"
+                },
+                {
+                  "ea": "0x647903",
+                  "target_ea": null,
+                  "name": "*(int (__thiscall **)(_BYTE *, _DWORD))(*((_DWORD *)v3 + 12370) + 12)"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "control",
+          "ea": "0x64961C",
+          "func_ea": "0x648F3F",
+          "target_ctrl": "this + 48844",
+          "control_id": 1000,
+          "debug_name": "Vertical Scroll",
+          "sprite": null,
+          "x": [
+            500,
+            423
+          ],
+          "y": 124,
+          "w": 19,
+          "h": 303,
+          "parent": "this",
+          "flags_1": "v78 &= ~0x10u",
+          "flags_2": null,
+          "post_calls": []
+        },
+        {
+          "kind": "edit_or_msgview",
+          "ea": "0x6496F9",
+          "func_ea": "0x648F3F",
+          "target_ctrl": "this + 48004",
+          "control_id": -1,
+          "debug_name": "dword_C10540",
+          "sprite": null,
+          "x": [
+            30,
+            32
+          ],
+          "y": [
+            289,
+            310
+          ],
+          "w": 143,
+          "h": 136,
+          "parent": "this",
+          "flags_1": "v69 &= ~0x10u",
+          "flags_2": null,
+          "post_calls": []
+        }
+      ],
+      "handlers_by_id": {
+        "522": [
+          {
+            "func_ea": "0x648657",
+            "ea": "0x648661",
+            "callees": [
+              {
+                "ea": "0x648685",
+                "target_ea": "0x648278",
+                "name": "sub_648278"
+              },
+              {
+                "ea": "0x648682",
+                "target_ea": null,
+                "name": "SHIWORD"
+              },
+              {
+                "ea": "0x648682",
+                "target_ea": null,
+                "name": "SHIWORD"
+              }
+            ]
+          }
+        ],
+        "1": [
+          {
+            "func_ea": "0x647F38",
+            "ea": "0x6478DF",
+            "callees": [
+              {
+                "ea": "0x6478ED",
+                "target_ea": null,
+                "name": "*(int (__thiscall **)(_BYTE *))(*((_DWORD *)v3 + 12370) + 84)"
+              },
+              {
+                "ea": null,
+                "target_ea": null,
+                "name": "LOBYTE"
+              },
+              {
+                "ea": "0x647903",
+                "target_ea": null,
+                "name": "*(int (__thiscall **)(_BYTE *, _DWORD))(*((_DWORD *)v3 + 12370) + 12)"
+              }
+            ]
+          }
+        ],
+        "2": [
+          {
+            "func_ea": "0x647F38",
+            "ea": "0x6478F3",
+            "callees": [
+              {
+                "ea": null,
+                "target_ea": null,
+                "name": "LOBYTE"
+              },
+              {
+                "ea": "0x647903",
+                "target_ea": null,
+                "name": "*(int (__thiscall **)(_BYTE *, _DWORD))(*((_DWORD *)v3 + 12370) + 12)"
+              }
+            ]
+          }
+        ]
+      },
+      "sprite_refs": [
+        "Dialog/BookMark_Tooltip_Icon",
+        "Dialog/BookMark_Tooltip_Title",
+        "Etc/BtCancel",
+        "Etc/BtOk",
+        "Etc/Dlg_Opacity",
+        "MyInfo/MP_DigRANKBt_ClearMap",
+        "MyInfo/MR_Stage",
+        "Prepare/Dlg_PRE-Icon_BookMark_Renew",
+        "Prepare/Dlg_PRE-OverMapBar",
+        "Prepare/Dlg_PRE-OverMapBar_Renew",
+        "Prepare/Dlg_PRE-SelMap",
+        "Prepare/Dlg_PRE-SelMapBar",
+        "Prepare/Dlg_PRE-SelMapBar_Renew",
+        "Prepare/Dlg_PRE-SelMapBt_ListAll",
+        "Prepare/Dlg_PRE-SelMapBt_ListAvailable",
+        "Prepare/Dlg_PRE-SelMapListIcon",
+        "Prepare/Dlg_PRE-SelMap_Renew",
+        "Prepare/PRE_Img",
+        "Theme/AuthorityAbleMapIcon",
+        "Theme/PCmap_Icon"
+      ]
+    },
+    {
+      "class": "CModifyRoomInfoDlg",
+      "rtti_ea": "0xE336E0",
+      "vtable_ea": "0xC44994",
+      "vtable_method_count": 44,
+      "init_funcs": [
+        "0x62FB2A",
+        "0x62ED73",
+        "0x630131",
+        "0x62FD92"
+      ],
+      "handler_funcs": [
+        "0x62EC14",
+        "0x62FA7C",
+        "0x62E9E8",
+        "0x62E804",
+        "0x62E90C",
+        "0x62ECED"
+      ],
+      "component_count": 16,
+      "components": [
+        {
+          "kind": "dialog",
+          "ea": "0x62FB9D",
+          "func_ea": "0x62FB2A",
+          "target_ctrl": "this",
+          "control_id": null,
+          "debug_name": "Create Dialog",
+          "sprite": "Prepare/Dlg_PRE-RoominfoRenew",
+          "x": "auto",
+          "y": "auto",
+          "w": "auto",
+          "h": "auto",
+          "parent": "sub_8F88C5((_DWORD *)dword_E60838)",
+          "flags_1": "v8 &= ~0x10u",
+          "flags_2": null,
+          "post_calls": [
+            {
+              "ea": "0x62FBA5",
+              "func": "sub_62ED73",
+              "func_ea": "0x62ED73",
+              "args": []
+            }
+          ]
+        },
+        {
+          "kind": "tooltip",
+          "ea": "0x62EF02",
+          "func_ea": "0x62ED73",
+          "target_ctrl": "v15",
+          "sprite": "v16",
+          "text": "v27"
+        },
+        {
+          "kind": "textbox",
+          "ea": "0x62EFD3",
+          "func_ea": "0x62ED73",
+          "target_ctrl": "(int *)(v23 + 8840)",
+          "sprite": "Lobby/TextBox",
+          "text": "(unsigned int)v18",
+          "max_chars": 30,
+          "x": null,
+          "y": null,
+          "post_calls": []
+        },
+        {
+          "kind": "textbox",
+          "ea": "0x62F084",
+          "func_ea": "0x62ED73",
+          "target_ctrl": "v19",
+          "sprite": "Lobby/TextBox",
+          "text": "(unsigned int)v21",
+          "max_chars": 24,
+          "x": [
+            131,
+            5,
+            391
+          ],
+          "y": [
+            "sub_A2A5E0(0, 55, 119)",
+            77,
+            5,
+            "v28"
+          ],
+          "post_calls": []
+        },
+        {
+          "kind": "edit_or_msgview",
+          "ea": "0x630168",
+          "func_ea": "0x630131",
+          "via_helper": "0x630087",
+          "target_ctrl": "*(_DWORD *)(a2 + 4)",
+          "post_calls": [],
+          "debug_name": "dword_C10540",
+          "sprite": null,
+          "x": 138,
+          "y": 285,
+          "w": 250,
+          "h": 19,
+          "parent": "(int)this",
+          "flags_1": null,
+          "flags_2": "v13 ^= 0x700u",
+          "control_id": 5003,
+          "max_len": 22
+        },
+        {
+          "kind": "edit_or_msgview",
+          "ea": "0x63018D",
+          "func_ea": "0x630131",
+          "via_helper": "0x630087",
+          "target_ctrl": "*(_DWORD *)(a2 + 4)",
+          "post_calls": [],
+          "debug_name": "dword_C10540",
+          "sprite": null,
+          "x": 279,
+          "y": 339,
+          "w": 100,
+          "h": 19,
+          "parent": "(int)this",
+          "flags_1": null,
+          "flags_2": "v13 ^= 0x700u",
+          "control_id": 5005,
+          "max_len": 8
+        },
+        {
+          "kind": "control",
+          "ea": "0x630291",
+          "func_ea": "0x630131",
+          "via_helper": "0x62FFE1",
+          "target_ctrl": "(int)(this + 589)",
+          "post_calls": [],
+          "debug_name": "Manner Check Box",
+          "sprite": "Etc/BtCheckBox",
+          "x": 137,
+          "y": 310,
+          "w": "auto",
+          "h": "auto",
+          "parent": "(int)this",
+          "flags_1": null,
+          "flags_2": "v11 |= 0x10u",
+          "control_id": 5000
+        },
+        {
+          "kind": "control",
+          "ea": "0x6302D1",
+          "func_ea": "0x630131",
+          "via_helper": "0x62FFE1",
+          "target_ctrl": "(int)(this + 411)",
+          "post_calls": [],
+          "debug_name": "Free Check Box",
+          "sprite": "Etc/BtCheckBox",
+          "x": 273,
+          "y": 310,
+          "w": "auto",
+          "h": "auto",
+          "parent": "(int)this",
+          "flags_1": null,
+          "flags_2": "v11 |= 0x10u",
+          "control_id": 5001
+        },
+        {
+          "kind": "control",
+          "ea": "0x630311",
+          "func_ea": "0x630131",
+          "via_helper": "0x62FFE1",
+          "target_ctrl": "(int)(this + 767)",
+          "post_calls": [],
+          "debug_name": "Random Check Box",
+          "sprite": "Etc/BtCheckBox",
+          "x": 315,
+          "y": 310,
+          "w": "auto",
+          "h": "auto",
+          "parent": "(int)this",
+          "flags_1": null,
+          "flags_2": "v11 |= 0x10u",
+          "control_id": 5002
+        },
+        {
+          "kind": "control",
+          "ea": "0x6301CF",
+          "func_ea": "0x630131",
+          "via_helper": "0x62FFE1",
+          "target_ctrl": "(int)(this + 589)",
+          "post_calls": [],
+          "debug_name": "Manner Check Box",
+          "sprite": "Etc/BtCheckBox",
+          "x": 137,
+          "y": 310,
+          "w": "auto",
+          "h": "auto",
+          "parent": "(int)this",
+          "flags_1": null,
+          "flags_2": "v11 |= 0x10u",
+          "control_id": 5000
+        },
+        {
+          "kind": "control",
+          "ea": "0x63020F",
+          "func_ea": "0x630131",
+          "via_helper": "0x62FFE1",
+          "target_ctrl": "(int)(this + 411)",
+          "post_calls": [],
+          "debug_name": "Free Check Box",
+          "sprite": "Etc/BtCheckBox",
+          "x": 226,
+          "y": 310,
+          "w": "auto",
+          "h": "auto",
+          "parent": "(int)this",
+          "flags_1": null,
+          "flags_2": "v11 |= 0x10u",
+          "control_id": 5001
+        },
+        {
+          "kind": "control",
+          "ea": "0x63024F",
+          "func_ea": "0x630131",
+          "via_helper": "0x62FFE1",
+          "target_ctrl": "(int)(this + 767)",
+          "post_calls": [],
+          "debug_name": "Random Check Box",
+          "sprite": "Etc/BtCheckBox",
+          "x": 315,
+          "y": 310,
+          "w": "auto",
+          "h": "auto",
+          "parent": "(int)this",
+          "flags_1": null,
+          "flags_2": "v11 |= 0x10u",
+          "control_id": 5002
+        },
+        {
+          "kind": "control",
+          "ea": "0x63036A",
+          "func_ea": "0x630131",
+          "via_helper": "0x62FFE1",
+          "target_ctrl": "(int)(this + 945)",
+          "post_calls": [],
+          "debug_name": "PrivateRoom check box",
+          "sprite": "Etc/BtCheckBox",
+          "x": 137,
+          "y": 338,
+          "w": "auto",
+          "h": "auto",
+          "parent": "(int)this",
+          "flags_1": null,
+          "flags_2": "v11 |= 0x10u",
+          "control_id": 5004
+        },
+        {
+          "kind": "control",
+          "ea": "0x63044E",
+          "func_ea": "0x630131",
+          "via_helper": "0x62FF3A",
+          "target_ctrl": "(int)(this + 55)",
+          "post_calls": [],
+          "debug_name": "Ok Button",
+          "sprite": "Etc/BtOk",
+          "x": 116,
+          "y": 384,
+          "w": "auto",
+          "h": "auto",
+          "parent": "(int)this",
+          "flags_1": null,
+          "flags_2": null,
+          "control_id": 1
+        },
+        {
+          "kind": "control",
+          "ea": "0x6304BB",
+          "func_ea": "0x630131",
+          "via_helper": "0x62FF3A",
+          "target_ctrl": "(int)(this + 233)",
+          "post_calls": [],
+          "debug_name": "Cancel Button",
+          "sprite": "Etc/BtCancel",
+          "x": 231,
+          "y": 384,
+          "w": "auto",
+          "h": "auto",
+          "parent": "(int)this",
+          "flags_1": null,
+          "flags_2": null,
+          "control_id": 2
+        },
+        {
+          "kind": "control",
+          "ea": "0x62FE8D",
+          "func_ea": "0x62FD92",
+          "target_ctrl": "v2",
+          "control_id": "v10 + 5006",
+          "debug_name": null,
+          "sprite": "v8",
+          "x": "v4",
+          "y": "v6",
+          "w": "auto",
+          "h": "auto",
+          "parent": "(int)this",
+          "flags_1": [
+            "v13 &= ~0x10u",
+            "v13 |= 0x20u"
+          ],
+          "flags_2": "v14 |= 0x40u",
+          "post_calls": [
+            {
+              "ea": "0x62FE97",
+              "func": "SetEnableOrVisible",
+              "func_ea": "0xA7195B",
+              "args": [
+                1
+              ]
+            },
+            {
+              "ea": "0x62FECF",
+              "func": "SetEnableOrVisible",
+              "func_ea": "0xA7195B",
+              "args": [
+                0
+              ]
+            },
+            {
+              "ea": "0x62FEA9",
+              "func": "SetButtonStateA",
+              "func_ea": "0xA7A177",
+              "args": [
+                1
+              ]
+            }
+          ]
+        }
+      ],
+      "handlers_by_id": {},
+      "sprite_refs": [
+        "Etc/BtCancel",
+        "Etc/BtOk",
+        "Etc/Dlg_Opacity",
+        "GlobalUI/Glob_ToolTip",
+        "Lobby/Dlg_PasswordBg",
+        "Lobby/LB_Img",
+        "Lobby/TextBox",
+        "Prepare/Dlg_PRE-RoominfoRenew",
+        "Prepare/Roominfo_Gametype_Over"
+      ]
+    }
+  ]
+}
