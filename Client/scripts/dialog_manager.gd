@@ -12,8 +12,19 @@ var _tut_page := 1
 var _selected_map := ""
 var _map_show_all := false
 var _map_theme_filter := ""
+var _map_codes: Array[String] = []
+var _map_scroll_offset := 0
+var _map_hover_row := -1
+const MAP_RENEW_ROWS := 21
+const MAP_RENEW_ROW_Y0 := 124
+const MAP_RENEW_ROW_STEP := 14
+const MAP_RENEW_BAR_X := 195
+const MAP_RENEW_BOOKMARK_X := 427
+const MAP_RENEW_SCROLL_RECT := Rect2(500, 124, 19, 303)
 var _pending_mode := "normal"
 var _pending_team_arrange := 0
+var _pending_ri_comp_id := 0
+var _pending_ri_arrange := 0
 var _wait_timer: Timer
 
 func _init(owner_screen: Control) -> void:
@@ -69,14 +80,18 @@ func open(dlg_id: String, params: Dictionary = {}) -> void:
 	layer.add_child(panel)
 	add_child(layer)
 
-	var entry := {"id": dlg_id, "layer": layer, "panel": panel, "params": params}
+	var entry := {"id": dlg_id, "layer": layer, "panel": panel, "params": params, "modal": bool(def.get("modal", true))}
 	_stack.append(entry)
+	if entry.modal and has_node("/root/CursorManager"):
+		get_node("/root/CursorManager").call("push_modal_suspend")
 	_setup_dialog(entry)
 
 func close_top() -> void:
 	if _stack.is_empty():
 		return
 	var top: Dictionary = _stack.pop_back()
+	if bool(top.get("modal", false)) and has_node("/root/CursorManager"):
+		get_node("/root/CursorManager").call("pop_modal_suspend")
 	if top.id == "login_wait" and _wait_timer:
 		_wait_timer.stop()
 		_wait_timer.queue_free()
@@ -115,19 +130,26 @@ func _setup_dialog(entry: Dictionary) -> void:
 				jpw.text = ""
 				jpw.grab_focus()
 		"room_info":
+			_pending_ri_comp_id = Session.selected_component_id
+			_pending_ri_arrange = Session.team_arrange
 			var rt := panel.get_node_or_null("ri_title") as LineEdit
 			if rt:
 				rt.text = Session.room_title
 			var rpw := panel.get_node_or_null("ri_pw") as LineEdit
+			var rpriv := panel.get_node_or_null("ri_private") as BaseButton
+			var has_pw: bool = Session.room_password.strip_edges() != ""
 			if rpw:
 				rpw.text = Session.room_password
-			var mode_vn := Session.get_mode_name_vn(Session.game_mode)
-			var rmh := panel.get_node_or_null("ri_mode_header") as Label
-			if rmh:
-				rmh.text = "Chế độ chơi: %s" % mode_vn
-			var rml := panel.get_node_or_null("ri_mode_lbl") as Label
-			if rml:
-				rml.text = mode_vn
+				rpw.editable = has_pw if rpriv != null else true
+			if rpriv:
+				rpriv.button_pressed = has_pw
+				rpriv.toggled.connect(func(on: bool) -> void:
+					if rpw:
+						rpw.editable = on
+						if not on:
+							rpw.text = ""
+				)
+			_refresh_room_info_preview(panel)
 		"lobby_room_info":
 			var flow = Session.get_lobby_flow()
 			var rid: int = int(entry.params.get("room_id", Session.active_room_id))
@@ -166,6 +188,94 @@ func _setup_dialog(entry: Dictionary) -> void:
 			_populate_map_list(panel)
 		"login_wait":
 			_start_login_wait(panel, entry.params)
+
+func _refresh_room_info_preview(panel: Control) -> void:
+	var mode_key: String = Session.get_lobby_flow().component_id_to_mode_key(_pending_ri_comp_id)
+	var mode_vn := Session.get_mode_name_vn(mode_key)
+	var rmh := panel.get_node_or_null("ri_mode_header") as Label
+	if rmh:
+		rmh.text = "Chế độ chơi: %s" % mode_vn
+	var rml := panel.get_node_or_null("ri_mode_lbl") as Label
+	if rml:
+		var arr_names := ["Tự do", "Đấu đội (4)", "Ngẫu nhiên"]
+		var arr_txt: String = arr_names[clampi(_pending_ri_arrange, 0, 2)]
+		rml.text = "%s (%s)" % [mode_vn, arr_txt]
+	var arr_btns := [["ri_arrange_0", 0, "Tự do"], ["ri_arrange_1", 1, "Đấu đội (4)"], ["ri_arrange_2", 2, "Ngẫu nhiên"]]
+	for ab in arr_btns:
+		var b := panel.get_node_or_null(str(ab[0])) as Button
+		if b:
+			var a_sel := (_pending_ri_arrange == int(ab[1]))
+			b.text = ("● %s" if a_sel else "○ %s") % str(ab[2])
+			b.add_theme_color_override("font_color", Color(1.0, 0.95, 0.35) if a_sel else Color.WHITE)
+	# Roominfo_Gametype_bt02 (0x62F85F): cxunibold + cxunibold_outline layered at same (x,y), exact RGB colors
+	var font_bold: Font = load("res://fonts/cxunibold.fnt")
+	var font_bold_out: Font = load("res://fonts/cxunibold_outline.fnt")
+	var sub_defs := [
+		["ri_btn_survival", 10, "Sinh tồn"],
+		["ri_btn_hedgehog", 11, "Săn nhím"],
+		["ri_btn_captain", 12, "Đội trưởng"],
+		["ri_btn_timebomb", 13, "Hẹn giờ"],
+	]
+	for sd in sub_defs:
+		var btn := panel.get_node_or_null(str(sd[0])) as TextureButton
+		if btn == null:
+			continue
+		var lbl_out := btn.get_node_or_null("ModeLblOut") as Label
+		var lbl := btn.get_node_or_null("ModeLbl") as Label
+		if lbl == null:
+			lbl_out = Label.new()
+			lbl_out.name = "ModeLblOut"
+			lbl_out.text = str(sd[2])
+			lbl_out.position = Vector2(0, 6)
+			lbl_out.size = Vector2(146, 20)
+			lbl_out.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			if font_bold_out:
+				lbl_out.add_theme_font_override("font", font_bold_out)
+			lbl_out.add_theme_font_size_override("font_size", 12)
+			lbl_out.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			btn.add_child(lbl_out)
+
+			lbl = Label.new()
+			lbl.name = "ModeLbl"
+			lbl.text = str(sd[2])
+			lbl.position = Vector2(0, 6)
+			lbl.size = Vector2(146, 20)
+			lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			if font_bold:
+				lbl.add_theme_font_override("font", font_bold)
+			lbl.add_theme_font_size_override("font_size", 12)
+			lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			btn.add_child(lbl)
+			# Exact 0x62F85F: hover also switches label to gold RGB(255,219,0)/RGB(0,48,90)
+			var cid_ref: int = int(sd[1])
+			btn.mouse_entered.connect(func() -> void:
+				lbl.add_theme_color_override("font_color", Color8(255, 219, 0))
+				lbl_out.add_theme_color_override("font_color", Color8(0, 48, 90))
+			)
+			btn.mouse_exited.connect(func() -> void:
+				var sel_now := (_pending_ri_comp_id == cid_ref)
+				lbl.add_theme_color_override("font_color", Color8(255, 219, 0) if sel_now else Color8(159, 246, 255))
+				lbl_out.add_theme_color_override("font_color", Color8(0, 48, 90) if sel_now else Color8(0, 98, 179))
+			)
+		var is_sel := (_pending_ri_comp_id == int(sd[1]))
+		# Exact 0x62F85F: normal RGB(159,246,255)/RGB(0,98,179), hover/selected RGB(255,219,0)/RGB(0,48,90)
+		lbl.add_theme_color_override("font_color", Color8(255, 219, 0) if is_sel else Color8(159, 246, 255))
+		if lbl_out:
+			lbl_out.add_theme_color_override("font_color", Color8(0, 48, 90) if is_sel else Color8(0, 98, 179))
+		var bt := SpriteDB.get_button_textures("Prepare/Roominfo_Gametype_bt02", 3 if is_sel else 0)
+		for prop in bt.textures:
+			btn.set(prop, bt.textures[prop])
+	var btn_norm := panel.get_node_or_null("ri_btn_normal") as TextureButton
+	if btn_norm:
+		var bt_n := SpriteDB.get_button_textures("Prepare/Roominfo_Normal_bt01", 3 if _pending_ri_comp_id == 0 else 0)
+		for prop in bt_n.textures:
+			btn_norm.set(prop, bt_n.textures[prop])
+	var btn_gt := panel.get_node_or_null("ri_btn_gametype") as TextureButton
+	if btn_gt:
+		var is_gt := _pending_ri_comp_id in [10, 11, 12, 13]
+		var bt_g := SpriteDB.get_button_textures("Prepare/Roominfo_Gametype_bt01", 3 if is_gt else 0)
+		for prop in bt_g.textures:
+			btn_gt.set(prop, bt_g.textures[prop])
 
 func _refresh_tutorial(panel: Control) -> void:
 	_tut_page = clampi(_tut_page, 1, 20)
@@ -273,9 +383,16 @@ func _populate_map_list(panel: Control) -> void:
 	var theme_btn := panel.get_node_or_null("map_theme_btn") as Button
 	if theme_btn:
 		theme_btn.text = "Chủ đề: %s" % (_map_theme_filter if _map_theme_filter != "" else "Tất cả")
-	var all_btn := panel.get_node_or_null("map_show_all") as Button
-	if all_btn:
-		all_btn.text = ("● Hiện tất cả" if _map_show_all else "○ Hiện tất cả")
+	var btn_avail := panel.get_node_or_null("map_list_available") as TextureButton
+	if btn_avail:
+		var bt_a := SpriteDB.get_button_textures("Prepare/Dlg_PRE-SelMapBt_ListAvailable", 0 if _map_show_all else 3)
+		for prop in bt_a.textures:
+			btn_avail.set(prop, bt_a.textures[prop])
+	var btn_all := panel.get_node_or_null("map_list_all") as TextureButton
+	if btn_all:
+		var bt_all := SpriteDB.get_button_textures("Prepare/Dlg_PRE-SelMapBt_ListAll", 3 if _map_show_all else 0)
+		for prop in bt_all.textures:
+			btn_all.set(prop, bt_all.textures[prop])
 
 	# Update mode and header labels
 	var mode_lbl := panel.get_node_or_null("map_mode") as Label
@@ -290,44 +407,200 @@ func _populate_map_list(panel: Control) -> void:
 	var f0 := SpriteDB.get_frame("Prepare/Dlg_PRE-SelMapListIcon", 0)
 	if not f0.is_empty():
 		fallback_icon = f0.texture
+	_map_codes.clear()
 	var sel_idx := 0
 	var found_selected := false
 	for i in maps.size():
 		var code := str(maps[i])
-		var vn := Session.get_map_name_vn(code)
-		var label := "%s (%s)" % [vn, code] if vn != code else code
-		il.add_item(label, fallback_icon)
-		il.set_item_metadata(i, code)
+		_map_codes.append(code)
 		if code == _selected_map:
 			sel_idx = i
 			found_selected = true
-	if not found_selected and maps.size() > 0:
-		var def_map: String = str(mode_info.get("default_map", maps[0]))
-		for i in maps.size():
-			if str(maps[i]) == def_map:
+	if not found_selected and _map_codes.size() > 0:
+		var def_map: String = str(mode_info.get("default_map", _map_codes[0]))
+		for i in _map_codes.size():
+			if _map_codes[i] == def_map:
 				sel_idx = i
 				_selected_map = def_map
 				break
 		if not found_selected and _selected_map == Session.selected_map:
-			_selected_map = str(maps[sel_idx])
+			_selected_map = _map_codes[sel_idx]
 
-	il.set_meta("hydrated", {})
-	var vsb := il.get_v_scroll_bar()
-	vsb.value_changed.connect(func(_v: float): _hydrate_visible_map_icons(il))
-	if maps.size() > 0:
-		il.select(sel_idx)
-		il.ensure_current_is_visible()
-		il.grab_focus()
-		_update_map_info(panel, str(maps[sel_idx]))
-		call_deferred("_hydrate_visible_map_icons", il)
-		il.item_selected.connect(func(idx: int):
-			_selected_map = str(il.get_item_metadata(idx))
-			_update_map_info(panel, _selected_map)
+	# Use exact 0x648F3F 21-row Renew bar UI (SelMapBar_Renew + OverMapBar_Renew + Icon_BookMark_Renew)
+	il.visible = false
+	_ensure_map_renew_ui(panel, fallback_icon)
+	var max_scroll := maxi(0, _map_codes.size() - MAP_RENEW_ROWS)
+	_map_scroll_offset = clampi(sel_idx - 4, 0, max_scroll)
+	_refresh_map_renew_rows(panel)
+	if _map_codes.size() > 0:
+		_update_map_info(panel, _map_codes[sel_idx])
+
+func _ensure_map_renew_ui(panel: Control, list_icon: Texture2D) -> void:
+	if panel.get_node_or_null("MapRenewContainer") != null:
+		return
+	var root := Control.new()
+	root.name = "MapRenewContainer"
+	root.position = Vector2.ZERO
+	root.size = panel.size
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(root)
+
+	# Wheel catcher over list area
+	var wheel := Control.new()
+	wheel.position = Vector2(MAP_RENEW_BAR_X, MAP_RENEW_ROW_Y0)
+	wheel.size = Vector2(304, MAP_RENEW_ROWS * MAP_RENEW_ROW_STEP + 6)
+	wheel.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and ev.pressed:
+			var max_sc := maxi(0, _map_codes.size() - MAP_RENEW_ROWS)
+			if ev.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+				_map_scroll_offset = clampi(_map_scroll_offset + 3, 0, max_sc)
+				_refresh_map_renew_rows(panel)
+			elif ev.button_index == MOUSE_BUTTON_WHEEL_UP:
+				_map_scroll_offset = clampi(_map_scroll_offset - 3, 0, max_sc)
+				_refresh_map_renew_rows(panel)
+	)
+	root.add_child(wheel)
+
+	for r in range(MAP_RENEW_ROWS):
+		var ry := MAP_RENEW_ROW_Y0 + r * MAP_RENEW_ROW_STEP
+		var row_btn := Button.new()
+		row_btn.name = "MapRow%d" % r
+		row_btn.flat = true
+		row_btn.position = Vector2(MAP_RENEW_BAR_X, ry)
+		row_btn.size = Vector2(230, MAP_RENEW_ROW_STEP)
+		row_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+
+		var bar := TextureRect.new()
+		bar.name = "Bar"
+		bar.position = Vector2.ZERO
+		bar.size = Vector2(298, MAP_RENEW_ROW_STEP)
+		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row_btn.add_child(bar)
+
+		var ico := TextureRect.new()
+		ico.name = "Icon"
+		ico.position = Vector2(4, 1)
+		ico.size = Vector2(12, 12)
+		ico.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		ico.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		ico.texture = list_icon
+		ico.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row_btn.add_child(ico)
+
+		var lbl := Label.new()
+		lbl.name = "Lbl"
+		lbl.position = Vector2(20, -1)
+		lbl.size = Vector2(208, 15)
+		lbl.add_theme_font_size_override("font_size", 10)
+		lbl.add_theme_color_override("font_color", Color.WHITE)
+		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row_btn.add_child(lbl)
+
+		var row_i: int = r
+		row_btn.mouse_entered.connect(func() -> void:
+			_map_hover_row = row_i
+			_refresh_map_renew_rows(panel)
 		)
-		il.item_activated.connect(func(idx: int):
-			_selected_map = str(il.get_item_metadata(idx))
-			on_action("dialog:submit_select_map")
+		row_btn.mouse_exited.connect(func() -> void:
+			if _map_hover_row == row_i:
+				_map_hover_row = -1
+				_refresh_map_renew_rows(panel)
 		)
+		row_btn.gui_input.connect(func(ev: InputEvent) -> void:
+			if ev is InputEventMouseButton and ev.pressed:
+				var max_sc := maxi(0, _map_codes.size() - MAP_RENEW_ROWS)
+				if ev.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+					_map_scroll_offset = clampi(_map_scroll_offset + 3, 0, max_sc)
+					_refresh_map_renew_rows(panel)
+				elif ev.button_index == MOUSE_BUTTON_WHEEL_UP:
+					_map_scroll_offset = clampi(_map_scroll_offset - 3, 0, max_sc)
+					_refresh_map_renew_rows(panel)
+				elif ev.button_index == MOUSE_BUTTON_LEFT and ev.double_click:
+					var idx := _map_scroll_offset + row_i
+					if idx >= 0 and idx < _map_codes.size():
+						_selected_map = _map_codes[idx]
+						on_action("dialog:submit_select_map")
+		)
+		row_btn.pressed.connect(func() -> void:
+			var idx := _map_scroll_offset + row_i
+			if idx >= 0 and idx < _map_codes.size():
+				_selected_map = _map_codes[idx]
+				_update_map_info(panel, _selected_map)
+				_refresh_map_renew_rows(panel)
+		)
+		root.add_child(row_btn)
+
+		var bm := TextureButton.new()
+		bm.name = "MapRowBM%d" % r
+		bm.position = Vector2(MAP_RENEW_BOOKMARK_X, ry)
+		bm.size = Vector2(21, 14)
+		bm.pressed.connect(func() -> void:
+			var idx := _map_scroll_offset + row_i
+			if idx >= 0 and idx < _map_codes.size():
+				var code: String = _map_codes[idx]
+				Session.bookmarked_maps[code] = not bool(Session.bookmarked_maps.get(code, false))
+				_refresh_map_renew_rows(panel)
+				if code == _selected_map:
+					_update_map_info(panel, code)
+		)
+		root.add_child(bm)
+
+	var vsb := VScrollBar.new()
+	vsb.name = "MapRenewScroll"
+	vsb.position = MAP_RENEW_SCROLL_RECT.position
+	vsb.size = MAP_RENEW_SCROLL_RECT.size
+	vsb.min_value = 0
+	vsb.step = 1
+	vsb.value_changed.connect(func(v: float) -> void:
+		_map_scroll_offset = int(v)
+		_refresh_map_renew_rows(panel)
+	)
+	root.add_child(vsb)
+
+func _refresh_map_renew_rows(panel: Control) -> void:
+	var root := panel.get_node_or_null("MapRenewContainer")
+	if root == null:
+		return
+	var vsb := root.get_node_or_null("MapRenewScroll") as VScrollBar
+	if vsb:
+		var max_sc := maxi(0, _map_codes.size() - MAP_RENEW_ROWS)
+		vsb.max_value = float(maxi(1, _map_codes.size()))
+		vsb.page = float(MAP_RENEW_ROWS)
+		vsb.set_value_no_signal(float(clampi(_map_scroll_offset, 0, max_sc)))
+	var sel_bar := SpriteDB.get_frame("Prepare/Dlg_PRE-SelMapBar_Renew", 0)
+	var over_bar := SpriteDB.get_frame("Prepare/Dlg_PRE-OverMapBar_Renew", 0)
+	var bm_off := SpriteDB.get_frame("Prepare/Dlg_PRE-Icon_BookMark_Renew", 0)
+	var bm_on := SpriteDB.get_frame("Prepare/Dlg_PRE-Icon_BookMark_Renew", 1)
+	for r in range(MAP_RENEW_ROWS):
+		var row_btn := root.get_node_or_null("MapRow%d" % r) as Button
+		var bm := root.get_node_or_null("MapRowBM%d" % r) as TextureButton
+		var idx := _map_scroll_offset + r
+		if idx < 0 or idx >= _map_codes.size():
+			if row_btn: row_btn.visible = false
+			if bm: bm.visible = false
+			continue
+		var code: String = _map_codes[idx]
+		var vn := Session.get_map_name_vn(code)
+		var is_sel := (code == _selected_map)
+		var is_hov := (r == _map_hover_row)
+		if row_btn:
+			row_btn.visible = true
+			var bar := row_btn.get_node("Bar") as TextureRect
+			if is_sel and not sel_bar.is_empty():
+				bar.texture = sel_bar.texture
+			elif is_hov and not over_bar.is_empty():
+				bar.texture = over_bar.texture
+			else:
+				bar.texture = null
+			var lbl := row_btn.get_node("Lbl") as Label
+			lbl.text = "%s (%s)" % [vn, code] if vn != code else code
+			lbl.add_theme_color_override("font_color", Color(1.0, 0.96, 0.35) if is_sel else Color.WHITE)
+		if bm:
+			bm.visible = true
+			var is_bm := bool(Session.bookmarked_maps.get(code, false))
+			var bf: Dictionary = bm_on if is_bm else bm_off
+			if not bf.is_empty():
+				bm.texture_normal = bf.texture
 
 func _hydrate_visible_map_icons(il: ItemList) -> void:
 	if not is_instance_valid(il) or il.item_count == 0:
@@ -351,11 +624,21 @@ func _hydrate_visible_map_icons(il: ItemList) -> void:
 func _update_map_info(panel: Control, map_name: String) -> void:
 	var t := panel.get_node_or_null("map_title") as Label
 	if t:
-		t.text = Session.get_map_name_vn(map_name)
+		var star := "★ " if bool(Session.bookmarked_maps.get(map_name, false)) else ""
+		t.text = star + Session.get_map_name_vn(map_name)
+	var bm_btn := panel.get_node_or_null("map_bookmark_btn") as TextureButton
+	if bm_btn:
+		var bm_f := SpriteDB.get_frame("Prepare/Dlg_PRE-Icon_BookMark_Renew", 1 if bool(Session.bookmarked_maps.get(map_name, false)) else 0)
+		if not bm_f.is_empty():
+			bm_btn.texture_normal = bm_f.texture
 	var desc_lbl := panel.get_node_or_null("map_desc") as Label
 	if desc_lbl:
 		var d_vn := Session.get_map_desc_vn(map_name)
-		desc_lbl.text = d_vn if d_vn != "" else "Không có mô tả."
+		var base_desc := d_vn if d_vn != "" else "Không có mô tả."
+		if Session.selected_component_id in [16, 32]:
+			var ai_cls := load("res://scripts/prepare/c_prepare_strategy_ai_battle.gd")
+			base_desc += "\nKỷ lục AI: %s" % ai_cls.format_ai_record(-1)
+		desc_lbl.text = base_desc
 		desc_lbl.size = desc_lbl.custom_minimum_size if desc_lbl.custom_minimum_size.x > 0.0 else Vector2(142, 100)
 	var prev := panel.get_node_or_null("map_preview") as TextureRect
 	if prev:
@@ -469,26 +752,52 @@ func on_action(action: String) -> void:
 		Session.apply_room_to_session(res.get("room", {}))
 		close_top()
 		Session.goto("prepare")
+	elif action.begins_with("dialog:ri_select_comp:"):
+		_pending_ri_comp_id = int(action.substr(22))
+		_refresh_room_info_preview(_stack.back().panel)
+	elif action.begins_with("dialog:ri_arrange:"):
+		_pending_ri_arrange = clampi(int(action.substr(18)), 0, 2)
+		_refresh_room_info_preview(_stack.back().panel)
 	elif action == "dialog:submit_room_info":
 		var p: Control = _stack.back().panel
 		var rt := (p.get_node("ri_title") as LineEdit).text.strip_edges()
 		var rpw_edit := p.get_node_or_null("ri_pw") as LineEdit
+		var rpriv_btn := p.get_node_or_null("ri_private") as BaseButton
 		if rt != "":
 			Session.room_title = rt
 			var lbl := _owner_screen.get_node_or_null("RoomTitle") as Label
 			if lbl:
 				lbl.text = rt
 		if rpw_edit != null:
-			Session.room_password = rpw_edit.text.strip_edges()
+			var keep_pw: bool = (rpriv_btn == null) or rpriv_btn.button_pressed
+			Session.room_password = rpw_edit.text.strip_edges() if keep_pw else ""
+		Session.selected_component_id = _pending_ri_comp_id
+		Session.game_mode = Session.get_lobby_flow().component_id_to_mode_key(_pending_ri_comp_id)
+		Session.team_arrange = _pending_ri_arrange
 		var active_room: Dictionary = Session.get_lobby_flow().get_room(Session.active_room_id)
 		if not active_room.is_empty():
 			active_room["title"] = Session.room_title
 			active_room["password"] = Session.room_password
 			active_room["locked"] = Session.room_password != ""
+			active_room["component_id"] = Session.selected_component_id
+			active_room["mode_id"] = Session.game_mode
+			active_room["team_arrange"] = Session.team_arrange
 		close_top()
+		if _owner_screen.has_method("on_action"):
+			_owner_screen.call("on_action", "prepare:refresh_strategy")
 	elif action == "dialog:map_toggle_all":
 		_map_show_all = not _map_show_all
 		_populate_map_list(_stack.back().panel)
+	elif action == "dialog:map_show_available":
+		_map_show_all = false
+		_populate_map_list(_stack.back().panel)
+	elif action == "dialog:map_show_all":
+		_map_show_all = true
+		_populate_map_list(_stack.back().panel)
+	elif action == "dialog:map_toggle_bookmark":
+		if _selected_map != "":
+			Session.bookmarked_maps[_selected_map] = not bool(Session.bookmarked_maps.get(_selected_map, false))
+			_update_map_info(_stack.back().panel, _selected_map)
 	elif action == "dialog:map_cycle_theme":
 		var all_mode_maps: Array[String] = []
 		for mc in Session.get_maps_for_active_room(_map_show_all, ""):

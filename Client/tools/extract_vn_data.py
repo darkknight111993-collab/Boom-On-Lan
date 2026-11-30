@@ -195,7 +195,6 @@ def main() -> None:
                 map_missing.append(f"{mname}(mask_diff)")
 
     (OUT / "objecttable.json").write_text(json.dumps(obj, ensure_ascii=False, indent=1), encoding="utf-8")
-    (OUT / "tile_info.json").write_text(json.dumps(tiles, ensure_ascii=False, indent=1), encoding="utf-8")
     (OUT / "bomber_attr.json").write_text(json.dumps(bombers, ensure_ascii=False, indent=1), encoding="utf-8")
     (OUT / "item_attr.json").write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
     (OUT / "map_group.json").write_text(json.dumps(groups, ensure_ascii=False, indent=1), encoding="utf-8")

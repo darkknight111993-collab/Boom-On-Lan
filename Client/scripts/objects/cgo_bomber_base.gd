@@ -1,10 +1,12 @@
 class_name CGOBomberBase
 extends "res://scripts/objects/c_game_object.gd"
 
-## Base bomber map entity (CA.exe RTTI .?AVCGOBomberBase@@ @ 0xe225a8, ctor sub_592A2B).
-## Holds visibility flag m_bVisible (this[2471] @ +9884) and the 90-state ObjectTable animation player (sub_58DF45).
+## Base bomber map entity (CA.exe RTTI .?AVCGOBomberBase@@ @ 0xe225a8, ctor sub_592A2B -> CGOAvatar sub_58EC45).
+## Holds CGOAvatar identity/13-slot cosmetics, visibility flag m_bVisible (this[2471] @ +9884),
+## and the 90-state ObjectTable animation player (sub_58DF45).
 
-const OBJECTTABLE_PATH := "res://data/objecttable.json"
+const CGameObjectTemplateLibClass = preload("res://scripts/object_table.gd")
+const CGOBomberCosmeticsClass = preload("res://scripts/objects/cgo_bomber_cosmetics.gd")
 
 # Standard 90-state indices from ObjectTable (Character/C00_A .. B01_A)
 const STATE_BLINK := 0
@@ -51,6 +53,17 @@ const TOTAL_STATES := 90
 
 const BOMBER_DIR_TO_OT_DIR: Array[int] = [3, 1, 0, 2] # CGOBomber dir (0=D,1=U,2=L,3=R) -> ObjectTable dir (0=L,1=U,2=R,3=D)
 
+# CGOAvatar identity & 13-slot cosmetic compositor (CA.exe sub_58EC45 / sub_58EE0D)
+@export var char_code: String = "Character/C00"
+@export var char_prefix: String = "C00"
+@export var char_variant: String = "A"
+@export var equipped_hat: String = ""
+@export var equipped_cloth: String = ""
+@export var equipped_face: String = ""
+@export var equipped_char_deco: String = ""
+@export var equipped_id_deco: String = ""
+var cosmetics: CGOBomberCosmeticsClass = CGOBomberCosmeticsClass.new()
+
 var m_bVisible: bool = true # Initialized to 1 in sub_5A3F7D (CGOBomber + 9884)
 var in_bush: bool = false # Passable-tile concealment state (sub_59F04D)
 
@@ -61,9 +74,6 @@ var state_step_idx: int = 0
 var state_tick_in_step: int = 0
 var state_loop: bool = true
 var state_finished: bool = false
-
-static var _ot_char_cache: Dictionary = {} # "Character/C00_A" -> Array of state dicts
-static var _ot_loaded: bool = false
 
 static func bomber_dir_to_ot_dir(d: int) -> int:
 	if d < 0 or d >= BOMBER_DIR_TO_OT_DIR.size():
@@ -116,41 +126,52 @@ static func get_state_finish_transition(st: int, ghost_rebirth: bool = false) ->
 		return (st - STATE_SNOW_THROW_BASE) + STATE_STOP_BASE
 	return st
 
-static func _ensure_ot_loaded() -> void:
-	if _ot_loaded:
-		return
-	_ot_loaded = true
-	if not FileAccess.file_exists(OBJECTTABLE_PATH):
-		return
-	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(OBJECTTABLE_PATH))
-	if not (parsed is Array):
-		return
-	for entry: Variant in parsed:
-		if entry is Dictionary:
-			var n: String = str(entry.get("name", ""))
-			if n.begins_with("Character/"):
-				var st: Variant = entry.get("states", null)
-				if st is Array and not st.is_empty():
-					_ot_char_cache[n] = st
+# Verified static-only (no LayerAdjust team-tint) characters from sub_5C9741 (0x5C9B5A..0x5C9D9C)
+const STATIC_ONLY_CHARS: Array[String] = ["Z01", "N07", "N08", "N18", "B01", "N19"]
 
-static func get_char_states(char_code: String) -> Array:
-	_ensure_ot_loaded()
+static func is_static_only_character(char_code: String) -> bool:
 	var clean: String = char_code.substr(10) if char_code.begins_with("Character/") else char_code
-	for key in ["Character/%s_A" % clean, "Character/%s" % clean, "Character/C00_A"]:
-		if _ot_char_cache.has(key):
-			return _ot_char_cache[key]
-	return []
+	var dash: int = clean.find("-")
+	if dash >= 0:
+		clean = clean.substr(0, dash)
+	return STATIC_ONLY_CHARS.has(clean)
+
+static func get_char_states(char_id_or_code: Variant, variant: String = "A") -> Array:
+	return CGameObjectTemplateLibClass.get_bomber_states(char_id_or_code, variant)
 
 static func extract_action_from_sprite(sprite_name: String) -> String:
-	# "Character/C00-WalkDown_A" -> "WalkDown", "Character/C00-Die" -> "Die"
+	# "Character/C00-WalkDown_A" -> "WalkDown", "Character/SnowDying_A" -> "SnowDying"
 	var dash: int = sprite_name.find("-")
 	var s: String = sprite_name.substr(dash + 1) if dash >= 0 else sprite_name
+	if dash < 0 and s.begins_with("Character/"):
+		s = s.substr(10)
 	if s.ends_with("_A") or s.ends_with("_B") or s.ends_with("_C"):
 		s = s.substr(0, s.length() - 2)
 	return s
 
-func load_bomber_states(char_code: String) -> void:
-	ot_states = get_char_states(char_code)
+func apply_avatar_cosmetics(equipped_items: Dictionary) -> void:
+	# Hydrates 13-slot AvatarDeco + CharDeco + IDDeco (CA.exe CGOAvatar sub_58EC45 / sub_58EE0D)
+	equipped_hat = str(equipped_items.get("hat", ""))
+	equipped_cloth = str(equipped_items.get("cloth", ""))
+	equipped_face = str(equipped_items.get("face", ""))
+	equipped_char_deco = str(equipped_items.get("char_deco", ""))
+	equipped_id_deco = str(equipped_items.get("id_deco", ""))
+	cosmetics.clear_all()
+	if equipped_hat != "":
+		cosmetics.equip_slot(1, equipped_hat)
+	if equipped_cloth != "":
+		cosmetics.equip_slot(2, equipped_cloth)
+	if equipped_face != "":
+		cosmetics.equip_slot(3, equipped_face)
+	var extra_slots: Variant = equipped_items.get("slots", null)
+	if extra_slots is Dictionary:
+		for k: Variant in (extra_slots as Dictionary).keys():
+			cosmetics.equip_slot(int(k), str((extra_slots as Dictionary)[k]))
+	cosmetics.char_deco = equipped_char_deco
+	cosmetics.id_deco = equipped_id_deco
+
+func load_bomber_states(char_id_or_code: Variant, variant: String = "A") -> void:
+	ot_states = get_char_states(char_id_or_code, variant)
 	cur_state_idx = -1
 	state_step_idx = 0
 	state_tick_in_step = 0
@@ -223,8 +244,12 @@ func is_bomber_visible(hidden_in_bush: bool = false) -> bool:
 		return false
 	return m_bVisible
 
-static func is_passable_info_concealing(info: Dictionary) -> bool:
+static func is_passable_info_concealing(info: Variant) -> bool:
 	# From sub_59F04D: type == 3 (Passable) conceals bomber iff byte +19 in tile_info raw == 0
+	if info is CTileInfo:
+		return info.tile_type == 3 and info.conceals_bomber
+	if not (info is Dictionary):
+		return false
 	if int(info.get("type", -1)) != 3:
 		return false
 	var raw_hex: String = str(info.get("raw", ""))

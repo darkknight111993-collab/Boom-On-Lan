@@ -10,6 +10,35 @@ signal animation_finished
 const CELL_SIZE := 40
 const TICK_SEC := 0.03 # 1 tick = 30ms in CA engine
 
+# CA.exe CPlayMap::Render (0x72C756) canonical z_index passes (stride 100/row, fits Godot [-4096, 4096])
+const Z_GROUND := 0
+const Z_PASSABLE_UNDER := 1
+const Z_SHADOW := 2
+const Z_ROW_BASE := 10
+const Z_ROW_STRIDE := 100
+const Z_SUB_TILE := 0
+const Z_SUB_ITEM := 5
+const Z_SUB_FLAME := 10
+const Z_SUB_BOMB := 14
+const Z_SUB_BUCKET0 := 16 # Monsters / NPCs / MovableBox (16..55 by sub_y)
+const Z_SUB_BUCKET1 := 56 # Bombers (56..95 by sub_y, leaving +1..+4 headroom for child VFX)
+const Z_AIRBORNE_BASE := 3200 # List 3 (this[1216]): flying mounts, spring leap, thrown bombs
+const Z_HUD_BASE := 3800 # HP bars, indicators, nameplates, say bubbles, banners, skill HUD
+
+static func calc_row_z(row: int, sub_layer: int) -> int:
+	return Z_ROW_BASE + clampi(row, 0, 30) * Z_ROW_STRIDE + sub_layer
+
+static func calc_dynamic_z(local_y: float, bucket_base: int, sort_y_offset: float = 0.0) -> int:
+	# CA.exe CPlayMap::Render (0x72C756) & InsertSortedByY (0x71FAFF): row = floor(y / 40), key = y + sort_y_offset
+	var r: int = clampi(int(floor(local_y / float(CELL_SIZE))), 0, 30)
+	var sub_y: int = clampi(int(floor(local_y + sort_y_offset)) - r * CELL_SIZE, 0, CELL_SIZE - 1)
+	return Z_ROW_BASE + r * Z_ROW_STRIDE + bucket_base + sub_y
+
+static func calc_airborne_z(local_x: float, local_y: float) -> int:
+	var r: int = clampi(int(floor(local_y / float(CELL_SIZE))), 0, 30)
+	var c: int = clampi(int(floor(local_x / float(CELL_SIZE))), 0, 30)
+	return Z_AIRBORNE_BASE + clampi(r * 20 + c, 0, 500)
+
 @export var cell: Vector2i = Vector2i.ZERO
 @export var map_origin: Vector2 = Vector2(20, 41)
 

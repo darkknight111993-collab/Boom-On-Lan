@@ -38,6 +38,7 @@ const DEFAULT_BOMB_FRAMES := [[0, 6], [1, 6], [2, 6], [3, 6]]
 @export var owner_id: int = -1
 @export var power: int = 1
 @export var countdown: float = 3.0 # ~100 ticks (3000ms)
+@export var is_remote: bool = false # RemoteBomb (type 28, 0x59A895): waits for manual detonation
 @export var skin_sprite: String = "Bomb/Bomb00"
 
 var bomb_state: State = State.IDLE
@@ -79,14 +80,19 @@ static func _play_sfx(sfx_name: String) -> void:
 
 func _ready() -> void:
 	super._ready()
-	z_index = 1 + cell.y
+	z_index = calc_row_z(cell.y, Z_SUB_BOMB)
 	# Play sound ID 2: Wave/BombIgnite (sub_4389EA / sub_66AF20)
 	_play_sfx("Wave/BombIgnite")
+	var ml: MainLoop = Engine.get_main_loop()
+	if ml is SceneTree and (ml as SceneTree).root.has_node("SpriteDB"):
+		var sdb: Node = (ml as SceneTree).root.get_node("SpriteDB")
+		if sdb.get_frame(skin_sprite, 0).is_empty():
+			skin_sprite = "Bomb/Bomb00"
 	play_anim(skin_sprite, DEFAULT_BOMB_FRAMES, true)
 
 func setup(col: int, row: int, bomb_power: int, bomb_owner: int = -1, skin: String = "Bomb/Bomb00") -> void:
 	set_cell(col, row)
-	z_index = 1 + row
+	z_index = calc_row_z(row, Z_SUB_BOMB)
 	power = bomb_power
 	owner_id = bomb_owner
 	skin_sprite = skin if skin != "" else "Bomb/Bomb00"
@@ -106,6 +112,8 @@ func _on_update(delta: float) -> void:
 			_update_tank_shot(delta)
 
 func _update_idle(delta: float) -> void:
+	if is_remote:
+		return # RemoteBomb waits for owner Ctrl detonation (0x59A895)
 	countdown -= delta
 	if countdown <= 0.0:
 		explode()
@@ -113,6 +121,8 @@ func _update_idle(delta: float) -> void:
 func start_tank_shot(target_col: int, target_row: int) -> void:
 	bomb_state = State.TANK_SHOT
 	tank_target_cell = Vector2i(target_col, target_row)
+	var diff := tank_target_cell - cell
+	slide_dir_v = Vector2i(signi(diff.x), signi(diff.y))
 
 func _update_tank_shot(delta: float) -> void:
 	countdown -= delta
@@ -124,7 +134,10 @@ func _update_tank_shot(delta: float) -> void:
 	if position.distance_to(target_anchor) <= step:
 		position = target_anchor
 		set_cell(tank_target_cell.x, tank_target_cell.y)
+		z_index = calc_row_z(cell.y, Z_SUB_BOMB)
 		bomb_state = State.IDLE
+		if slide_dir_v != Vector2i.ZERO:
+			slide_stopped.emit(self, tank_target_cell, slide_dir_v)
 	else:
 		var dir_v := (target_anchor - position).normalized()
 		position += dir_v * step
@@ -134,6 +147,7 @@ func _update_tank_shot(delta: float) -> void:
 		var cur_row: int = int(round(local_y / float(CELL_SIZE)))
 		if cur_col != cell.x or cur_row != cell.y:
 			set_cell(cur_col, cur_row)
+		z_index = calc_row_z(int(floor((position.y - map_origin.y) / float(CELL_SIZE))), Z_SUB_BOMB)
 
 func start_throw(target_col: int, target_row: int, dir_v: Vector2i = Vector2i.ZERO, duration: float = 0.0) -> void:
 	bomb_state = State.THROWN
@@ -141,7 +155,7 @@ func start_throw(target_col: int, target_row: int, dir_v: Vector2i = Vector2i.ZE
 	throw_start_pixel = position
 	throw_target_cell = Vector2i(target_col, target_row)
 	throw_dir_v = dir_v
-	z_index = 20 # Render above players and map walls during flight
+	z_index = calc_airborne_z(position.x - map_origin.x, position.y - map_origin.y) # List 3 airborne during flight
 
 	# If dir_v was not passed explicitly, infer it if possible
 	if throw_dir_v == Vector2i.ZERO:
@@ -202,7 +216,7 @@ func _update_thrown(delta: float) -> void:
 	if progress >= 1.0:
 		position = target_anchor
 		set_cell(throw_target_cell.x, throw_target_cell.y)
-		z_index = 1 + throw_target_cell.y
+		z_index = calc_row_z(throw_target_cell.y, Z_SUB_BOMB)
 		bomb_state = State.IDLE
 
 func start_slide(direction: Variant, target: Vector2i = Vector2i(-1, -1)) -> void:
@@ -235,6 +249,7 @@ func _update_sliding(delta: float) -> void:
 	if position.distance_to(target_anchor) <= step:
 		position = target_anchor
 		set_cell(slide_target_cell.x, slide_target_cell.y)
+		z_index = calc_row_z(cell.y, Z_SUB_BOMB)
 		bomb_state = State.IDLE
 		slide_stopped.emit(self, slide_target_cell, slide_dir_v)
 	else:
@@ -246,6 +261,7 @@ func _update_sliding(delta: float) -> void:
 		var cur_row: int = int(round(local_y / float(CELL_SIZE)))
 		if cur_col != cell.x or cur_row != cell.y:
 			set_cell(cur_col, cur_row)
+		z_index = calc_row_z(int(floor((position.y - map_origin.y) / float(CELL_SIZE))), Z_SUB_BOMB)
 
 func explode() -> void:
 	if is_exploded:

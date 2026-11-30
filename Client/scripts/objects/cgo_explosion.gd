@@ -3,10 +3,9 @@ extends "res://scripts/objects/c_game_object.gd"
 
 ## CGOFlame segment: group/frame data comes from Flame/Flame in ObjectTable.
 
-const OBJECT_TABLE_PATH := "res://data/objecttable.json"
+const CGameObjectTemplateLibClass = preload("res://scripts/object_table.gd")
 const FLAME_TEMPLATE_NAME := "Flame/Flame"
 const FLAME_SPRITE := "Bomb/Fire00"
-static var _flame_groups: Array = []
 var _delay_remaining: float = 0.0
 
 func _ready() -> void:
@@ -24,17 +23,12 @@ func _process(delta: float) -> void:
 
 func setup(col: int, row: int, group_idx: int = 0, delay_ticks: int = 0) -> void:
 	set_cell(col, row)
-	if _flame_groups.is_empty():
-		var entries: Variant = JSON.parse_string(FileAccess.get_file_as_string(OBJECT_TABLE_PATH))
-		if entries is Array:
-			for entry in entries:
-				if entry is Dictionary and entry.get("name", "") == FLAME_TEMPLATE_NAME:
-					_flame_groups = entry.get("states", [])
-					break
-	if group_idx < 0 or group_idx >= _flame_groups.size():
+	z_index = calc_row_z(row, Z_SUB_FLAME)
+	var flame_groups: Array = CGameObjectTemplateLibClass.get_states(FLAME_TEMPLATE_NAME)
+	if group_idx < 0 or group_idx >= flame_groups.size():
 		queue_free()
 		return
-	var group: Dictionary = _flame_groups[group_idx]
+	var group: Dictionary = flame_groups[group_idx]
 	var frames: Array = group.get("frames", [])
 	if frames.is_empty():
 		queue_free()

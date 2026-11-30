@@ -1,0 +1,17 @@
+[remap]
+
+importer="font_data_bmfont"
+type="FontFile"
+uid="uid://blrbk0p4bwenw"
+path="res://.godot/imported/cxunigulim.fnt-7aa6e3a9df2c12154350e681ad515a6d.fontdata"
+
+[deps]
+
+source_file="res://fonts/cxunigulim.fnt"
+dest_files=["res://.godot/imported/cxunigulim.fnt-7aa6e3a9df2c12154350e681ad515a6d.fontdata"]
+
+[params]
+
+fallbacks=[]
+compress=true
+scaling_mode=2

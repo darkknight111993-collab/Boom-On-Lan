@@ -1,0 +1,17 @@
+[remap]
+
+importer="font_data_bmfont"
+type="FontFile"
+uid="uid://bhx28vxd8086o"
+path="res://.godot/imported/cxunigulim_outline.fnt-884fcbc290c1994e81ea0cdcd48c01d9.fontdata"
+
+[deps]
+
+source_file="res://fonts/cxunigulim_outline.fnt"
+dest_files=["res://.godot/imported/cxunigulim_outline.fnt-884fcbc290c1994e81ea0cdcd48c01d9.fontdata"]
+
+[params]
+
+fallbacks=[]
+compress=true
+scaling_mode=2

@@ -21,7 +21,7 @@ static func from_dict(entry: Dictionary) -> CShipAttr:
 	res.id = int(entry.get("id", 0))
 	res.ship_name = str(entry.get("name", ""))
 	res.short_name = res.ship_name.substr(5) if res.ship_name.begins_with("Ship/") else res.ship_name
-	var fields: Array = entry.get("fields", [])
+	var fields: Array = entry.get("values", entry.get("fields", []))
 	res.ship_type = int(fields[0]) if fields.size() > 0 else 1
 	res.is_flying = res.ship_type == 2
 	res.speed = int(fields[1]) if fields.size() > 1 else 5

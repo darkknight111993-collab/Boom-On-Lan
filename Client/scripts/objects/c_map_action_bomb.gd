@@ -28,20 +28,24 @@ var map_origin: Vector2 = Vector2(20, 41)
 # Callback to check tile collision: func(cell: Vector2i) -> int (0: passable, 1: wall, 2: box, 3: CGOTilePassable)
 var tile_check_callback: Callable = Callable()
 var box_destroy_callback: Callable = Callable()
+var pin_tile_callback: Callable = Callable() # func(cell: Vector2i) -> bool (stop slide on PinTile01 / Pushpin)
 # Directional passable callbacks: func(from_cell: Vector2i, to_cell: Vector2i, dir_idx: int) -> bool
 var bomb_passable_callback: Callable = Callable()
 var flame_passable_callback: Callable = Callable()
+# Pass-through-only rest guard (0x72C5BC / 0x58F9A6): func(cell: Vector2i, dir_idx: int) -> bool
+var bomb_can_rest_callback: Callable = Callable()
 
 func _ready() -> void:
-	z_index = 1
+	z_index = 0
 
-func place_bomb(col: int, row: int, power: int = 1, owner_id: int = -1, skin: String = "Bomb/Bomb00") -> Node2D:
+func place_bomb(col: int, row: int, power: int = 1, owner_id: int = -1, skin: String = "Bomb/Bomb00", remote: bool = false) -> Node2D:
 	var target_cell := Vector2i(col, row)
 	if _active_bombs.has(target_cell):
 		return null # Cell already has a bomb
 
 	var bomb: Node2D = CGOBombClass.new()
 	bomb.map_origin = map_origin
+	bomb.is_remote = remote
 	bomb.setup(col, row, power, owner_id, skin)
 	bomb.exploded.connect(_on_bomb_exploded)
 	bomb.cell_changed.connect(_on_bomb_cell_changed.bind(bomb))
@@ -49,6 +53,14 @@ func place_bomb(col: int, row: int, power: int = 1, owner_id: int = -1, skin: St
 	add_child(bomb)
 	bomb_placed.emit(bomb)
 	return bomb
+
+func detonate_owner_remote_bomb(p_owner_id: int) -> bool:
+	var detonated: bool = false
+	for b in _active_bombs.values().duplicate():
+		if is_instance_valid(b) and int(b.owner_id) == p_owner_id and bool(b.is_remote) and not bool(b.is_exploded):
+			b.explode()
+			detonated = true
+	return detonated
 
 func get_bomb_at(col: int, row: int) -> Node2D:
 	return _active_bombs.get(Vector2i(col, row), null)
@@ -74,7 +86,12 @@ func trace_tank_shot_target(col: int, row: int, dir_v: Vector2i) -> Vector2i:
 		if _active_bombs.has(next_cell):
 			break
 		cur = next_cell
-		last_valid = cur
+		if pin_tile_callback.is_valid() and pin_tile_callback.call(cur):
+			last_valid = cur
+			break
+		# CA.exe sub_72C5BC: do not rest inside pass-through-only CGOTilePassable (e.g. Line01..04)
+		if not bomb_can_rest_callback.is_valid() or bool(bomb_can_rest_callback.call(cur, dir_idx)):
+			last_valid = cur
 	return last_valid
 
 ## Scans straight along dir_v for Kick bomb (sub_4EE238 / sub_4E5022).
@@ -89,6 +106,7 @@ func trace_throw_target(col: int, row: int, dir_v: Vector2i) -> Vector2i:
 		return Vector2i(col, row)
 
 	var start := Vector2i(col, row)
+	var dir_idx: int = DIRS.find(dir_v)
 	var cur_col := posmod(col + 3 * dir_v.x, COLS)
 	var cur_row := posmod(row + 3 * dir_v.y, ROWS)
 
@@ -98,6 +116,9 @@ func trace_throw_target(col: int, row: int, dir_v: Vector2i) -> Vector2i:
 			if t_type == 1 or t_type == 2: # 1: wall, 2: box
 				return true
 		if _active_bombs.has(c):
+			return true
+		# CA.exe sub_58F9A6: thrown bomb cannot land inside pass-through-only CGOTilePassable (e.g. Line01..04)
+		if bomb_can_rest_callback.is_valid() and not bool(bomb_can_rest_callback.call(c, dir_idx)):
 			return true
 		return false
 

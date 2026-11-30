@@ -19,17 +19,40 @@ const TICK_SEC := 0.03 # CA.exe fixed 30ms update tick (0x1E ms)
 @export var initial_map := "Camp08"
 @export var show_spawns := true
 @export var spawn_monsters_enabled := false # Tạm thời ẩn quái và NPC theo yêu cầu
-@export var bot_ai_enabled := false # Tắt AI bot trên map test theo yêu cầu người dùng
+@export var bot_ai_enabled := true # Bật AI bot trong trận thật (tắt thủ công ở scene test)
 @export var spawn_p2_enabled := true # Cho phép tắt P2/Bot trong màn test 1P thuần túy
 @export var game_mode_id := 0 # CComponent::MODE_DEFAULT (0), MODE_HEDGEHOG (11) (sub_73D4B0)
 
 const CComponentClass = preload("res://scripts/modes/c_component.gd")
+const CGameStageControllerClass = preload("res://scripts/modes/c_game_stage_controller.gd")
+const CComponentAddOnAIClass = preload("res://scripts/modes/c_component_addon_ai.gd")
+const CGridManClass = preload("res://scripts/ai/c_grid_man.gd")
+const CAIPlayerClass = preload("res://scripts/ai/c_ai_player.gd")
+const CAIBattleComponentClass = preload("res://scripts/modes/c_ai_battle_component.gd")
 const CMonsterComponentClass = preload("res://scripts/modes/c_monster_component.gd")
+const CDynamicMapManClass = preload("res://scripts/modes/c_dynamic_map_man.gd")
+const CSkillTableManClass = preload("res://scripts/modes/c_skill_table_man.gd")
 const CGOBossMonClass = preload("res://scripts/objects/cgo_boss_mon.gd")
 const CGOMonMissileClass = preload("res://scripts/objects/cgo_mon_missile.gd")
+const CKeyMapperClass = preload("res://scripts/input/c_key_mapper.gd")
 var _mode_components: Array = [] # CGameStage::this[5413] active CComponent list (sub_70A304)
+var _key_mapper: CKeyMapperClass = CKeyMapperClass.new() # CConfig::MapKey/MapKeyDown (0x8DCD96/0x8DD392)
+var _held_left_alt: bool = false
+var _held_right_alt: bool = false
+var _stage_ctrl: CGameStageControllerClass = CGameStageControllerClass.new() # CGameStage lifecycle (0x70A647/0x70B57D)
 var _monster_comp: CMonsterComponentClass = null
+var _skill_table: CSkillTableManClass.CSkillTable = null
+var _skill_vfx_nodes: Array = [] # Active skill VFX sprites stepped at 30ms
+var _skill_hud_root: Control = null
+var _skill_hud_lbl: Label = null
+var _skill_hud_bar: ColorRect = null
+var _hard_blocked := {} # Vector2i -> bool (CA.exe sub_7295D8 / sub_729890: always-solid multi-tile footprints)
 var _mon_missiles: Array = []
+var _ai_grid: CGridManClass = CGridManClass.new()
+var _ai_grid_sync_tick: int = -1
+var _ai_grid_bomb_sig: int = -1
+var _bot_ai_players: Dictionary = {} # player_id -> CAIPlayer
+var _ai_ctx_buf: Dictionary = {}
 
 func get_component(mode_id: int) -> CComponentClass:
 	# From sub_70A304 (CGameStage::GetComponent)
@@ -50,14 +73,12 @@ func _is_test_mode() -> bool:
 		return true
 	if _maps.size() > 0 and _cur < _maps.size():
 		var mname: String = str(_maps[_cur])
-		if mname.begins_with("DevTest") or mname.begins_with("Test") or mname == "Camp08":
+		if mname.begins_with("DevTest") or mname.begins_with("Test"):
 			return true
 	return false
 
 var _table := {}
-var _tile_info := {}
 var _item_sprites := {}
-var _bomber_attrs := {}
 var _maps: PackedStringArray = []
 var _cur := 0
 var _label := Label.new()
@@ -69,14 +90,22 @@ var _passable_objects := {} # Vector2i(x, y) -> anim entry (CGOTilePassable sepa
 var _tiles := {} # Vector2i(x, y) -> CGOTile instance (Static / FixedBox / MoveAbleBox)
 var _passable_tiles := {} # Vector2i(x, y) -> CGOTilePassable instance (sub_7293B4)
 var _ground_tiles := {} # Vector2i(x, y) -> CTileInfo (conveyor/special ground)
+var _special_ground_tiles := {} # Vector2i(x, y) -> CGOTileGround (CGOTileLap / CGOTileGBB / CGOTileEntrance)
+var _decorator_tiles: Array = [] # CGOTileDecorator instances (type == 4, sub_5BEF8F)
+var _special_tile_addon: CGOTileSpecialClass.CComponentAddOnSpecialTile = CGOTileSpecialClass.CComponentAddOnSpecialTile.new()
+var _tile33_static := {} # Vector2i(x, y) -> int (1..9: CPlayMap + 0xA15798, sub_723F4A)
+var _tile33_box := {} # Vector2i(x, y) -> int (10..13: CPlayMap + 0xA335C4, TurnBox)
+var _player_cell_buf: Array[Vector2i] = []
+var _reactive_tick_counter: int = 0
 var _game_item_man: CGameItemManClass = CGameItemManClass.new() # CGameItemMan (0xe47fec)
 var _rail_ground_cells := {} # Vector2i(x, y) -> true (Rail ground for RailCar speed_alt, sub_597EC6)
-var _player_last_passable_cell := {} # player_id -> Vector2i (triggers shake on every passable cell entry, ca.exe.c:343302)
+var _player_last_passable_cell := {} # player_id -> Vector2i
+var _player_last_lap_cell := {} # player_id -> Vector2i (edge-trigger CGOTileLap pass) (triggers shake on every passable cell entry, ca.exe.c:343302)
 var _flame_blocked := {} # Vector2i(x, y) -> bool (CPlayMap::loc_96C1F4, sub_72991D/sub_729970)
 var _box_push_hold := {} # player_id -> {cell: Vector2i, dir: Vector2i, elapsed: float}
 var _floating_items: Array[Dictionary] = []
 var _pending_cell_items := {} # Vector2i(x, y) -> Dictionary (hidden item inside destructible block)
-var _cur_map_drops: Array = []
+var _sensor_sprites: Dictionary = {} # Vector2i -> Sprite2D (Game/Sensor blast-zone preview, 0x734345)
 var _cur_origin := Vector2.ZERO
 var _cols := 15
 var _rows := 13
@@ -87,6 +116,7 @@ const CTileInfoClass = preload("res://scripts/objects/ctile_info.gd")
 const CGOTileClass = preload("res://scripts/objects/cgo_tile.gd")
 const CGOTileGroundClass = preload("res://scripts/objects/cgo_tile_ground.gd")
 const CGOTileStaticClass = preload("res://scripts/objects/cgo_tile_static.gd")
+const CGOTileSpecialClass = preload("res://scripts/objects/cgo_tile_special.gd")
 const CGOTileFixedBoxClass = preload("res://scripts/objects/cgo_tile_fixed_box.gd")
 const CGOTileMoveAbleBoxClass = preload("res://scripts/objects/cgo_tile_movable_box.gd")
 const CGOTilePassableClass = preload("res://scripts/objects/cgo_tile_passable.gd")
@@ -111,6 +141,15 @@ var _traps: Array[Node2D] = []
 var _match_seconds_left := 180.0
 var _match_over := false
 var _match_over_timer := 0.0
+var _pending_next_stage: String = ""
+var _stage_change_timer := 0.0
+# shortcut: server-driven kCCmdtNoticeStageChanged delay is UNKNOWN, upgrade when LAN server sends stage-change packet
+const STAGE_CHANGE_DELAY_SEC := 2.5
+var _dyn_map_man: CDynamicMapManClass = null
+var _ai_mid_match_event: Dictionary = {}
+var _ai_event_banner: Sprite2D = null
+var _ai_result_tip: Node2D = null
+var _ai_event_cfg_cache: Dictionary = {}
 var _start_banner: Node2D = null
 var _result_banner: Node2D = null
 var _item_hud_slots: Array[Dictionary] = [] # 1P/2P Ctrl item icons inside Game/ItemBox01 (647, 466)
@@ -160,19 +199,16 @@ func _update_scrolling_camera(delta: float, snap: bool = false) -> void:
 	if not embedded and _label != null:
 		_label.position = _camera_scroll + Vector2(8, 4)
 
+const CGameObjectTemplateLibClass = preload("res://scripts/object_table.gd")
+
 func _ready() -> void:
-	for t: Dictionary in JSON.parse_string(FileAccess.get_file_as_string("res://data/objecttable.json")):
-		_table[int(t.id)] = t
-	if FileAccess.file_exists("res://data/tile_info.json"):
-		_tile_info = JSON.parse_string(FileAccess.get_file_as_string("res://data/tile_info.json"))
-	if FileAccess.file_exists("res://data/item_attr.json"):
-		var ia: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/item_attr.json"))
-		for it: Dictionary in ia.get("items", []):
-			_item_sprites[str(it.get("name", ""))] = str(it.get("name2", it.get("sprite", "")))
-	if FileAccess.file_exists("res://data/bomber_attr.json"):
-		var ba: Array = JSON.parse_string(FileAccess.get_file_as_string("res://data/bomber_attr.json"))
-		for b: Dictionary in ba:
-			_bomber_attrs[str(b.name)] = b
+	if has_node("/root/CursorManager"):
+		get_node("/root/CursorManager").call("set_auto_hide", true)
+	_table = CGameObjectTemplateLibClass.get_all_by_id()
+	CTileInfo.load_data()
+	CItemAttrClass.load_data()
+	for it: Dictionary in CItemAttrClass.get_all_items():
+		_item_sprites[str(it.get("code", it.get("name", "")))] = str(it.get("name2", it.get("sprite", "")))
 
 	_maps = DirAccess.get_directories_at(SpriteDB.root.path_join("Map"))
 	if embedded and not initial_map.begins_with("Test") and not initial_map.begins_with("DevTest"):
@@ -182,7 +218,7 @@ func _ready() -> void:
 	_cur = maxi(_maps.find(initial_map), 0)
 	if not embedded:
 		_label.position = Vector2(10, 5)
-		_label.z_index = 200
+		_label.z_index = CGameObject.Z_HUD_BASE + 150
 		add_child(_label)
 	_map_action_bomb = CMapActionBombClass.new()
 	_map_action_bomb.map_origin = get_map_origin(_cols, _rows)
@@ -192,8 +228,24 @@ func _ready() -> void:
 		break_box(c)
 	_map_action_bomb.bomb_passable_callback = func(from_c: Vector2i, to_c: Vector2i, dir_idx: int) -> bool:
 		return CGOTilePassableClass.can_traverse_step(_passable_tiles.get(from_c, null), _passable_tiles.get(to_c, null), dir_idx, 1)
+	_map_action_bomb.bomb_can_rest_callback = func(c: Vector2i, dir_idx: int) -> bool:
+		var p_obj: Variant = _passable_tiles.get(c, null)
+		if p_obj is CGOTilePassableClass:
+			var opp: int = (dir_idx + 2) % 4 if dir_idx >= 0 and dir_idx <= 3 else 0
+			return (p_obj as CGOTilePassableClass).is_player_passable_from_dir(opp) and (p_obj as CGOTilePassableClass).is_bomb_passable_from_dir(opp)
+		var g_info: Variant = _ground_tiles.get(c, null)
+		if g_info is CTileInfoClass and g_info.is_special_ground:
+			return false
+		return true
 	_map_action_bomb.flame_passable_callback = func(from_c: Vector2i, to_c: Vector2i, dir_idx: int) -> bool:
 		return CGOTilePassableClass.can_traverse_step(_passable_tiles.get(from_c, null), _passable_tiles.get(to_c, null), dir_idx, 2)
+	_map_action_bomb.pin_tile_callback = func(c: Vector2i) -> bool:
+		if has_spike_for_dir(c, -1):
+			return true
+		if _game_item_man != null and _game_item_man.ground_traps.has(c):
+			var g_tile: Variant = _game_item_man.ground_traps[c].get("tile", null)
+			return g_tile != null and int(g_tile.trap_type) == CGOTileGroundClass.TRAP_PUSHPIN
+		return false
 	_map_action_bomb.bomb_placed.connect(_on_map_action_bomb_placed)
 	_map_action_bomb.bomb_exploded.connect(_on_map_action_bomb_exploded)
 	add_child(_map_action_bomb)
@@ -203,8 +255,8 @@ func _ready() -> void:
 func tile_type(obj_id: int) -> int:
 	if not _table.has(obj_id):
 		return -1
-	var info: Variant = _tile_info.get(_table[obj_id].name, null)
-	return int(info.type) if info is Dictionary else -1
+	var info: CTileInfo = CTileInfo.get_info(str(_table[obj_id].name))
+	return info.tile_type if info != null else -1
 
 func get_tile_kind(gx: int, gy: int) -> int:
 	if gx < 0 or gx >= _cols or gy < 0 or gy >= _rows:
@@ -226,13 +278,13 @@ func _create_tile_object(obj_id: int, gp: Vector2i) -> CGOTileClass:
 	else:
 		match info.tile_type:
 			1:
-				tile = CGOTileStaticClass.new()
+				tile = CGOTileStaticClass.create_for_info(info, t_name)
 			2:
 				tile = CGOTileMoveAbleBoxClass.new() if info.is_movable else CGOTileFixedBoxClass.new()
 			3:
 				tile = CGOTilePassableClass.new()
 			_:
-				tile = CGOTileGroundClass.new()
+				tile = CGOTileSpecialClass.create_ground_tile(info, t_name)
 	tile.map_origin = _cur_origin
 	tile.init_tile(info, obj_id, gp.x, gp.y)
 	if tile is CGOTileFixedBoxClass or tile is CGOTileMoveAbleBoxClass:
@@ -248,9 +300,21 @@ func _on_tile_explode_requested(col: int, row: int) -> void:
 		b.call("explode")
 
 func _exit_tree() -> void:
+	if has_node("/root/CursorManager"):
+		get_node("/root/CursorManager").call("set_auto_hide", false)
 	for t_obj in _tiles.values():
 		if is_instance_valid(t_obj):
 			t_obj.free()
+	for sg_obj in _special_ground_tiles.values():
+		if is_instance_valid(sg_obj):
+			sg_obj.free()
+	_special_ground_tiles.clear()
+	for d_obj in _decorator_tiles:
+		if is_instance_valid(d_obj):
+			d_obj.free()
+	_decorator_tiles.clear()
+	_tile33_static.clear()
+	_tile33_box.clear()
 	_tiles.clear()
 	for p_obj in _passable_tiles.values():
 		if is_instance_valid(p_obj):
@@ -297,6 +361,37 @@ func _sync_box_concealment(gp: Vector2i) -> void:
 		if is_instance_valid(b):
 			b.visible = (not p_active) or (p_tile.tile_info != null and p_tile.tile_info.bomb_visible_inside)
 
+func set_tile33(gp: Vector2i, t_name: String) -> void:
+	# From sub_723F4A (CPlayMap::SetTile33): splits TurnBox (10..13) vs static/passable (1..9)
+	var code: int = CTileInfo.get_tile33_code(t_name)
+	if code == CTileInfo.TILE33_NONE:
+		return
+	if CTileInfo.is_tile33_turn_box(code):
+		_tile33_box[gp] = code
+	else:
+		_tile33_static[gp] = code
+
+func has_tile33(gp: Vector2i) -> bool:
+	# From sub_726F76 (CPlayMap::HasTile33)
+	return _tile33_box.has(gp) or _tile33_static.has(gp)
+
+func get_tile33_type(gp: Vector2i) -> int:
+	# From sub_726FE4 (CPlayMap::GetTile33Type): TurnBox layer has priority over static/passable
+	if _tile33_box.has(gp):
+		return int(_tile33_box[gp])
+	return int(_tile33_static.get(gp, CTileInfo.TILE33_NONE))
+
+func move_tile33_box(from_cell: Vector2i, to_cell: Vector2i) -> void:
+	# From sub_7241AF (CPlayMap::MoveTile33TurnBox, called in sub_730EF4 @ 0x730fbf)
+	if _tile33_box.has(from_cell):
+		var code: int = int(_tile33_box[from_cell])
+		_tile33_box.erase(from_cell)
+		_tile33_box[to_cell] = code
+
+func clear_tile33_box(gp: Vector2i) -> void:
+	# From sub_729573 @ 0x7295cc
+	_tile33_box.erase(gp)
+
 func push_movable_box(from_cell: Vector2i, to_cell: Vector2i) -> bool:
 	# From sub_730EF4 (CPlayMap::PushMoveAbleBox): may enter CGOTilePassable layer (unless player-blocked)
 	if to_cell.x < 0 or to_cell.x >= _cols or to_cell.y < 0 or to_cell.y >= _rows:
@@ -312,6 +407,7 @@ func push_movable_box(from_cell: Vector2i, to_cell: Vector2i) -> bool:
 	if _map_action_bomb != null and _map_action_bomb.has_bomb_at(to_cell.x, to_cell.y):
 		return false
 	_tiles.erase(from_cell)
+	move_tile33_box(from_cell, to_cell)
 	set_flame_blocked(from_cell.x, from_cell.y, false)
 	tile.push_to(to_cell.x, to_cell.y)
 	_tiles[to_cell] = tile
@@ -324,7 +420,7 @@ func push_movable_box(from_cell: Vector2i, to_cell: Vector2i) -> bool:
 		entry.grid_pos = to_cell
 		entry.px = _cur_origin.x + to_cell.x * CELL
 		entry.py = _cur_origin.y + to_cell.y * CELL
-		sp.z_index = 2 + to_cell.y
+		sp.z_index = CGameObject.calc_row_z(to_cell.y, CGameObject.Z_SUB_TILE)
 		_apply_anim_frame(entry)
 		var target_pos: Vector2 = sp.position
 		if is_inside_tree() and DisplayServer.get_name() != "headless":
@@ -333,17 +429,25 @@ func push_movable_box(from_cell: Vector2i, to_cell: Vector2i) -> bool:
 			tw.tween_property(sp, "position", target_pos, 0.30) # Exact CA.exe CGOTileMoveAbleBox::Update: 4 px / 30ms tick (40px = 10 ticks = 0.30s)
 		_cell_objects[to_cell] = entry
 		_sync_box_concealment(to_cell)
+	# Carry hidden pre-allocated item with MoveAbleBox (sub_5C0682 -> sub_89B56A)
+	if _pending_cell_items.has(from_cell):
+		var moved_item: Dictionary = _pending_cell_items[from_cell]
+		_pending_cell_items.erase(from_cell)
+		_pending_cell_items[to_cell] = moved_item
+		var moved_uid: int = int(moved_item.get("uid", -1))
+		if moved_uid >= 0:
+			_game_item_man.move_slot_pos(moved_uid, to_cell.x, to_cell.y)
+		var scan_sp: Variant = moved_item.get("scanner_sprite", null)
+		if is_instance_valid(scan_sp):
+			var sp_s := scan_sp as Sprite2D
+			var f_s: Dictionary = SpriteDB.get_frame(_item_sprites.get(str(moved_item.get("name", "")), ""), 0)
+			var off_s: Vector2 = f_s.offset if not f_s.is_empty() else Vector2.ZERO
+			sp_s.position = _cur_origin + Vector2(to_cell.x * CELL - off_s.x, to_cell.y * CELL + 39 - off_s.y)
+			sp_s.z_index = CGameObject.Z_HUD_BASE + to_cell.y
 	if dest_pass is CGOTilePassableClass:
 		shake_passable(to_cell, to_cell.x != from_cell.x)
 	# Crush any floating ground item at destination (sub_730EF4 @ 0x731035..0x731071)
-	for i in range(_floating_items.size() - 1, -1, -1):
-		var it: Dictionary = _floating_items[i]
-		if it.grid_pos == to_cell:
-			if is_instance_valid(it.sprite):
-				(it.sprite as Sprite2D).queue_free()
-			if is_instance_valid(it.shadow):
-				(it.shadow as Sprite2D).queue_free()
-			_floating_items.remove_at(i)
+	_destroy_floating_item_at(to_cell)
 	return true
 
 func is_tile_concealing(gx: int, gy: int) -> bool:
@@ -363,6 +467,8 @@ func _get_player_by_id(who_id: int) -> CGOBomber:
 func is_tile_walkable(gx: int, gy: int, who_id := -1) -> bool:
 	if gx < 0 or gx >= _cols or gy < 0 or gy >= _rows:
 		return false
+	if _hard_blocked.has(Vector2i(gx, gy)):
+		return false # CA.exe sub_729890: always-solid multi-tile footprint
 	var k := get_tile_kind(gx, gy)
 	if k == 1: # 1: wall
 		return false
@@ -374,38 +480,91 @@ func is_tile_walkable(gx: int, gy: int, who_id := -1) -> bool:
 	if k == 3 and _passable_tiles.has(gp) and (_passable_tiles[gp] as CGOTilePassableClass).blocks_movement():
 		return false # Passable tile with b[4..7] == 0 (Icewater00, TransparentBlock, Line01..04)
 	if _map_action_bomb != null and _map_action_bomb.has_bomb_at(gx, gy):
-		var b: Node2D = _map_action_bomb.get_bomb_at(gx, gy)
-		if b != null and int(b.owner_id) == who_id and who_id >= 0:
-			var p := _get_player_by_id(who_id)
-			if p != null:
-				var b_anchor := get_cell_anchor(gx, gy)
-				if absf(p.position.x - b_anchor.x) < 34.0 and absf(p.position.y - b_anchor.y) < 34.0:
-					return true # Still walking off the bomb
+		var p := _get_player_by_id(who_id)
+		if p != null:
+			# CA.exe CPlayMap::IsCellBlocked (0x72C18E): flying mounts pass over bombs
+			if p.can_pass_box():
+				return true
+			# Only allow stepping OFF a bomb while the player's current hitbox still overlaps (gx, gy)
+			if _is_hitbox_overlapping_cell(p.position, gx, gy):
+				return true
 		return false
 	return true
 
-func _can_player_fit(anchor_pos: Vector2, who_id: int) -> bool:
+func _is_tile_solid_for_bomber(gx: int, gy: int, who_id: int, dir_ca: int = -1, from_gx: int = -1, from_gy: int = -1) -> bool:
+	# CA.exe CGOBomber::IsMovableGrid (0x598646) -> CPlayMap::IsCellBlocked (0x72C18E) without bomb check (bombs are Phase 2 @ 0x59dfa2)
+	if gx < 0 or gx >= _cols or gy < 0 or gy >= _rows:
+		return true
+	if _hard_blocked.has(Vector2i(gx, gy)):
+		return true
 	var p := _get_player_by_id(who_id)
-	var check_pass_dirs: bool = p != null and not p.can_pass_box()
-	var center := anchor_pos + Vector2(20.0, -19.5)
-	var r := 11.0
-	var corners := [
-		center + Vector2(-r, -r),
-		center + Vector2(r, -r),
-		center + Vector2(-r, r),
-		center + Vector2(r, r),
-	]
-	for c in corners:
-		var gx := int(floor((c.x - _cur_origin.x) / CELL))
-		var gy := int(floor((c.y - _cur_origin.y) / CELL))
-		if not is_tile_walkable(gx, gy, who_id):
-			return false
-		if check_pass_dirs:
-			var target_c := Vector2i(gx, gy)
-			if target_c != p.cell and (_passable_tiles.has(p.cell) or _passable_tiles.has(target_c)):
-				var d_idx: int = _vec_to_dir_idx(target_c - p.cell)
-				if d_idx >= 0 and not CGOTilePassableClass.can_traverse_step(_passable_tiles.get(p.cell, null), _passable_tiles.get(target_c, null), d_idx, 0):
-					return false
+	var allow_pass_box: bool = p != null and p.can_pass_box()
+	var k := get_tile_kind(gx, gy)
+	if k == 1:
+		return true
+	if k == 2 and not allow_pass_box:
+		return true
+	var gp := Vector2i(gx, gy)
+	if k == 3 and _passable_tiles.has(gp) and (_passable_tiles[gp] as CGOTilePassableClass).blocks_movement():
+		return true
+	if not allow_pass_box and dir_ca >= 0 and from_gx >= 0 and from_gy >= 0:
+		var from_c := Vector2i(from_gx, from_gy)
+		if from_c != gp and (_passable_tiles.has(from_c) or _passable_tiles.has(gp)):
+			if not CGOTilePassableClass.can_traverse_step(_passable_tiles.get(from_c, null), _passable_tiles.get(gp, null), dir_ca, 0):
+				return true
+	return false
+
+func _move_bomber_step(world_pos: Vector2, dir_ca: int, step: float, who_id: int) -> Vector2:
+	# Exact CA.exe CGOBomber::MoveSimple (0x59DA6F) + CornerAssist (0x5931E3 / 0x5933A6)
+	var p := _get_player_by_id(who_id)
+	var allow_pass_box: bool = p != null and p.can_pass_box()
+	var local_pos: Vector2 = world_pos - _cur_origin
+	var tile_cb := func(gx: int, gy: int, d: int, fx: int, fy: int) -> bool:
+		return _is_tile_solid_for_bomber(gx, gy, who_id, d, fx, fy)
+	var bomb_cb := func(gx: int, gy: int) -> bool:
+		return _map_action_bomb != null and _map_action_bomb.has_bomb_at(gx, gy)
+	var next_local: Vector2 = CGOBomber.compute_move_simple(local_pos, dir_ca, step, _cols, _rows, tile_cb, bomb_cb, allow_pass_box)
+	if next_local.is_equal_approx(local_pos):
+		next_local = CGOBomber.compute_corner_assist(local_pos, dir_ca, step, _cols, _rows, tile_cb, bomb_cb, allow_pass_box)
+	return _cur_origin + next_local
+
+func _is_hitbox_overlapping_cell(anchor_pos: Vector2, gx: int, gy: int) -> bool:
+	# CA.exe CGOBomber::MoveSimple Phase 2 (0x59dfa2): +15px inset rect [x+15, x+24] x [y-24, y-15]
+	var lx: float = anchor_pos.x - _cur_origin.x
+	var ly: float = anchor_pos.y - _cur_origin.y
+	var c0: int = int(floor((lx + 15.0) / float(CELL)))
+	var c1: int = int(floor((lx + 24.0) / float(CELL)))
+	var r0: int = int(floor((ly - 24.0) / float(CELL)))
+	var r1: int = int(floor((ly - 15.0) / float(CELL)))
+	return gx >= c0 and gx <= c1 and gy >= r0 and gy <= r1
+
+func _can_player_fit(anchor_pos: Vector2, who_id: int) -> bool:
+	# Exact CA.exe 40x40 rectFeet [x, x+39] x [y-39, y] for solid tiles + +15px inset for bombs
+	var p := _get_player_by_id(who_id)
+	var allow_pass_box: bool = p != null and p.can_pass_box()
+	var lx: float = anchor_pos.x - _cur_origin.x
+	var ly: float = anchor_pos.y - _cur_origin.y
+	if lx < 0.0 or ly - 39.0 < 0.0 or lx + 39.0 >= float(_cols * CELL) or ly >= float(_rows * CELL):
+		return false
+	var c0: int = int(floor(lx / float(CELL)))
+	var c1: int = int(floor((lx + 39.0) / float(CELL)))
+	var r0: int = int(floor((ly - 39.0) / float(CELL)))
+	var r1: int = int(floor(ly / float(CELL)))
+	for gx in range(c0, c1 + 1):
+		for gy in range(r0, r1 + 1):
+			var d_idx: int = _vec_to_dir_idx(Vector2i(gx, gy) - p.cell) if p != null else -1
+			if _is_tile_solid_for_bomber(gx, gy, who_id, d_idx, p.cell.x if p != null else -1, p.cell.y if p != null else -1):
+				return false
+	if not allow_pass_box and _map_action_bomb != null:
+		var bc0: int = int(floor((lx + 15.0) / float(CELL)))
+		var bc1: int = int(floor((lx + 24.0) / float(CELL)))
+		var br0: int = int(floor((ly - 24.0) / float(CELL)))
+		var br1: int = int(floor((ly - 15.0) / float(CELL)))
+		for gx in range(bc0, bc1 + 1):
+			for gy in range(br0, br1 + 1):
+				if _map_action_bomb.has_bomb_at(gx, gy):
+					if p == null or not _is_hitbox_overlapping_cell(p.position, gx, gy):
+						return false
 	return true
 
 func _update_bgm(map_name: String) -> void:
@@ -499,6 +658,105 @@ func capture_static_tile(gp: Vector2i) -> bool:
 			sp.position = Vector2(entry.px - f.offset.x, entry.py + 39 - f.offset.y)
 	return true
 
+func apply_tile_control(action: CGOTileSpecialClass.CMapActionTileControl) -> bool:
+	# Offline dispatch for StageClearScript CMapActionTileControl (0x776E2D -> 0x7BFD01 @ 0x7c06dd)
+	if action == null or action.tile_type != CGOTileSpecialClass.CMapActionTileControl.TILE_TYPE_STATIC:
+		return false
+	var gp := Vector2i(action.col, action.row)
+	var tile: Variant = _tiles.get(gp, null)
+	if not (tile is CGOTileStaticClass):
+		return false
+	var ok: bool = action.apply_to_static_tile(tile as CGOTileStaticClass)
+	if ok and _cell_objects.has(gp):
+		var entry: Dictionary = _cell_objects[gp]
+		var obj_id: int = int(entry.get("id", -1))
+		if _table.has(obj_id):
+			var states: Array = _table[obj_id].get("states", [])
+			if action.state >= 0 and action.state < states.size():
+				_set_entry_state(entry, str(states[action.state].state), action.repeat != 0, "Default")
+	return ok
+
+func get_special_ground_tile(gp: Vector2i) -> CGOTileGroundClass:
+	return _special_ground_tiles.get(gp, null) as CGOTileGroundClass
+
+func attach_special_tiles(attr_list: CGOTileSpecialClass.CSpecialTileAttrList) -> void:
+	# Attaches CSpecialTileAttrList to CComponentAddOnSpecialTile (AddOnID = 5, sub_485319)
+	_special_tile_addon.init_addon(attr_list)
+
+func step_special_tile_addon(elapsed_ms: int) -> Array[Dictionary]:
+	# Runs CComponentAddOnSpecialTile::Update (sub_4858DA -> sub_48552E + sub_485759)
+	if _special_tile_addon.attr_list == null:
+		return []
+	var p_list: Array = []
+	for idx in range(mini(_players.size(), 2)):
+		var p: CGOBomber = _players[idx]
+		if is_instance_valid(p) and p.alive:
+			p_list.append({"local_idx": idx, "slot": p.player_id, "player_id": p.player_id, "cell": p.cell})
+	return _special_tile_addon.update_players(p_list, elapsed_ms)
+
+func broadcast_lap_pass(lap_index: int, team: int) -> int:
+	# From CPlayMap::BroadcastLapPass (0x72AE55 -> CGOTileLap::OnTeamPass 0x5C04D9)
+	var count := 0
+	for sg_obj in _special_ground_tiles.values():
+		if sg_obj is CGOTileSpecialClass.CGOTileLap:
+			var lap := sg_obj as CGOTileSpecialClass.CGOTileLap
+			if lap.lap_index == lap_index:
+				lap.on_team_pass(team)
+				count += 1
+	return count
+
+func broadcast_lap_other_clear(lap_index: int, team: int) -> int:
+	# From CPlayMap::BroadcastLapOtherClear (0x72AED6 -> CGOTileLap::OnOtherTileClear 0x5C0525)
+	var count := 0
+	for sg_obj in _special_ground_tiles.values():
+		if sg_obj is CGOTileSpecialClass.CGOTileLap:
+			var lap := sg_obj as CGOTileSpecialClass.CGOTileLap
+			if lap.lap_index == lap_index:
+				lap.on_other_tile_clear(team)
+				count += 1
+	return count
+
+func broadcast_lap_finish(lap_index: int, team: int) -> int:
+	# From CPlayMap::BroadcastLapFinish (0x72AF4E -> CGOTileLap::OnTeamFinish 0x5C056E + SFX 125)
+	var count := 0
+	var played_sfx := false
+	for sg_obj in _special_ground_tiles.values():
+		if sg_obj is CGOTileSpecialClass.CGOTileLap:
+			var lap := sg_obj as CGOTileSpecialClass.CGOTileLap
+			if lap.lap_index == lap_index:
+				var res: Dictionary = lap.on_team_finish(team)
+				if not played_sfx and int(res.get("sfx_id", -1)) >= 0:
+					AudioManager.play_sfx_id(int(res["sfx_id"]))
+					played_sfx = true
+				count += 1
+	return count
+
+func open_rpg_entrances() -> int:
+	# From RPG stage exit wiring (0x7B37E7 -> CGOTileEntrance::Open 0x5BF0C6)
+	var opened := 0
+	for sg_obj in _special_ground_tiles.values():
+		if sg_obj is CGOTileSpecialClass.CGOTileEntrance:
+			var ent := sg_obj as CGOTileSpecialClass.CGOTileEntrance
+			if ent.state_id == 0:
+				ent.open()
+				opened += 1
+	return opened
+
+func get_gbb_tiles_by_choice(choice: int) -> Array:
+	# From CPlayMap GBB zone table (0x878A05): choice 0/1/2 = Rock/Paper/Scissors
+	var out: Array = []
+	for sg_obj in _special_ground_tiles.values():
+		if sg_obj is CGOTileSpecialClass.CGOTileGBB and (sg_obj as CGOTileSpecialClass.CGOTileGBB).choice == choice:
+			out.append(sg_obj)
+	return out
+
+func set_gbb_zone_state(choice: int, new_state: int) -> int:
+	var updated := 0
+	for gbb in get_gbb_tiles_by_choice(choice):
+		(gbb as CGOTileSpecialClass.CGOTileGBB).set_tile_state(new_state)
+		updated += 1
+	return updated
+
 func break_box(grid_pos: Vector2i) -> void:
 	# Burn passable bush/tile on separate passable layer if present (sub_70F346)
 	if _passable_objects.has(grid_pos) and _passable_tiles.has(grid_pos):
@@ -539,7 +797,32 @@ func break_box(grid_pos: Vector2i) -> void:
 	if _has_state(int(entry.id), "Broken"):
 		_set_entry_state(entry, "Broken", false, "__remove__")
 
-func spawn_floating_item(grid_pos: Vector2i, item_code: String) -> void:
+func clear_floating_items() -> void:
+	for it: Dictionary in _floating_items:
+		var sp: Variant = it.get("sprite", null)
+		if is_instance_valid(sp):
+			(sp as Node).queue_free()
+		var sh: Variant = it.get("shadow", null)
+		if is_instance_valid(sh):
+			(sh as Node).queue_free()
+		_game_item_man.remove_grid_item(it.grid_pos, false)
+	_floating_items.clear()
+
+func spawn_floating_item(
+	grid_pos: Vector2i,
+	item_code: String,
+	delay_ticks: int = 0,
+	start_pos: Vector2 = Vector2(-1.0, -1.0),
+	lifetime_ticks: int = -1,
+	immediate_ready: bool = true,
+	explicit_uid: int = -1
+) -> void:
+	# Register CGOItem in CGameItemMan (0x725E7F + 0x5B617B CanReplace guard)
+	var go_item: Variant = _game_item_man.spawn_grid_item(
+		grid_pos, item_code, delay_ticks, start_pos, lifetime_ticks, immediate_ready, explicit_uid
+	)
+	if go_item == null:
+		return
 	var sp_path: String = _item_sprites.get(item_code, "")
 	if sp_path == "":
 		if item_code.begins_with("Item/Item"):
@@ -550,6 +833,7 @@ func spawn_floating_item(grid_pos: Vector2i, item_code: String) -> void:
 			sp_path = "Item/" + item_code
 	var f := SpriteDB.get_frame(sp_path, 0)
 	if f.is_empty():
+		_game_item_man.remove_grid_item(grid_pos, false)
 		return
 	var px := _cur_origin.x + grid_pos.x * CELL
 	var py := _cur_origin.y + grid_pos.y * CELL
@@ -560,14 +844,15 @@ func spawn_floating_item(grid_pos: Vector2i, item_code: String) -> void:
 	if not sh_f.is_empty():
 		sh_sprite.texture = sh_f.texture
 		sh_sprite.position = Vector2(px - sh_f.offset.x, py + 39 - sh_f.offset.y)
-	sh_sprite.z_index = 1 + grid_pos.y
+	sh_sprite.z_as_relative = false
+	sh_sprite.z_index = CGameObject.Z_SHADOW
 	add_child(sh_sprite)
 
 	var item_sprite := Sprite2D.new()
 	item_sprite.centered = false
 	item_sprite.texture = f.texture
 	item_sprite.position = Vector2(px - f.offset.x, py + 39 - f.offset.y)
-	item_sprite.z_index = 1 + grid_pos.y
+	item_sprite.z_index = CGameObject.calc_row_z(grid_pos.y, CGameObject.Z_SUB_ITEM)
 	add_child(item_sprite)
 
 	_floating_items.append({
@@ -580,29 +865,9 @@ func spawn_floating_item(grid_pos: Vector2i, item_code: String) -> void:
 		"sprite": item_sprite,
 		"shadow": sh_sprite,
 		"spawn_tick": _global_tick,
+		"go_item": go_item,
 	})
 	_sync_box_concealment(grid_pos)
-
-func _roll_drop_item() -> String:
-	if _cur_map_drops.is_empty():
-		return CItemAttrClass.get_random_drop_item()
-	var total_w := 0
-	for d: Dictionary in _cur_map_drops:
-		var w := int(d.get("weight", 0))
-		if w > 0:
-			total_w += w
-	if total_w <= 0:
-		return ""
-	var r := randi() % total_w
-	var acc := 0
-	for d: Dictionary in _cur_map_drops:
-		var w := int(d.get("weight", 0))
-		if w <= 0:
-			continue
-		acc += w
-		if r < acc:
-			return str(d.get("item", d.get("name", "")))
-	return ""
 
 # -------------------------------------------------------------------------
 # GAMEPLAY: PLAYERS, BOMBS, FLAMES & SIMULATION
@@ -699,37 +964,167 @@ func _spawn_players(m: Dictionary) -> void:
 
 	var mname := _maps[_cur]
 	var map_has_tank := _map_has_tank(mname)
+	var map_gid: int = Session.get_map_man().get_map_group_id(mname)
+	var eff_mode_id: int = CComponentAddOnAIClass.resolve_effective_mode_id(game_mode_id, map_gid, false)
+	game_mode_id = eff_mode_id
+	var is_pve_stage_clear: bool = eff_mode_id in [CComponentClass.MODE_STAGE_CLEAR, CComponentClass.MODE_ZZOLMAN, CComponentClass.MODE_MON_SEASON2]
+	var is_ai_battle: bool = eff_mode_id in [CComponentClass.MODE_AI_BATTLE, CComponentClass.MODE_AI_BATTLE2]
+	var used_spawns: Dictionary = {}
 
-	# Player 1 (Local)
+	# Player 1 (Local, slot 0)
 	var p1_char := Session.selected_char if Session.selected_char != "" else "Character/C00"
 	if p1_char == "Character/Random" or p1_char == "Random":
 		p1_char = Session.roll_random_character()
 	var p1_sp_idx: int = posmod(Session.team_color_idx, spawns.size())
+	used_spawns[p1_sp_idx] = true
 	var p1_sp: Array = spawns[p1_sp_idx]
 	var p1_color := Session.get_team_color(Session.team_color_idx)
 	var p1_mount := "Tank" if map_has_tank else Session.equipped_mount
 	var p1_skin := Session.equipped_bomb_skin
-	_players.append(_create_player(0, Session.nickname if Session.nickname != "" else "Player 1", p1_char, Vector2i(int(p1_sp[0]), int(p1_sp[1])), p1_color, false, p1_skin, p1_mount))
+	var p1_node: CGOBomber = _create_player(0, Session.nickname if Session.nickname != "" else "Player 1", p1_char, Vector2i(int(p1_sp[0]), int(p1_sp[1])), p1_color, false, p1_skin, p1_mount)
+	p1_node.team_id = Session.team_color_idx
+	p1_node.set_local_player(0, Session.is_2p)
+	_players.append(p1_node)
 
-	# Player 2 (Local 2P or Bot)
-	if spawn_p2_enabled:
+	# Collect occupied Prepare room slots 1..7 (or 2..7 when local 2P owns slot 1) (0x6EB9A9 / 0x6EB788)
+	var extra_slots: Array[int] = []
+	var min_extra_slot: int = 1 if not Session.is_2p else 2
+	var max_extra_slot: int = 3 if is_pve_stage_clear else 7
+	for slot_i in range(min_extra_slot, max_extra_slot + 1):
+		var eq_slot: Dictionary = Session.get_room_slot_cosmetics(slot_i)
+		if eq_slot.is_empty():
+			continue
+		if is_pve_stage_clear and CComponentAddOnAIClass.is_ai_char_excluded_for_group(map_gid, CComponentAddOnAIClass.infer_ai_char_id(eq_slot)):
+			continue
+		extra_slots.append(slot_i)
+
+	# Player 2 (Local 2P, or legacy single fallback bot ONLY in Classic PvP when no slots 2..7 are configured)
+	var spawn_fallback_p2: bool = spawn_p2_enabled and not Session.is_2p and not is_pve_stage_clear and not is_ai_battle and extra_slots.is_empty()
+	if Session.is_2p or spawn_fallback_p2:
 		var p2_is_bot := not Session.is_2p
 		var p2_name := Session.nickname2 if Session.is_2p and Session.nickname2 != "" else "Bot Bazzi"
 		var p2_char := "Character/C01"
 		var p2_team_idx: int = Session.user2_team_color_idx if Session.is_2p else ((Session.team_color_idx + 1) % 8)
-		var p2_sp_idx: int = posmod(Session.user2_team_color_idx if Session.is_2p else (p1_sp_idx + 1), spawns.size())
+		var p2_sp_idx: int = _pick_next_spawn_idx(spawns.size(), posmod(Session.user2_team_color_idx if Session.is_2p else (p1_sp_idx + 1), spawns.size()), used_spawns)
+		used_spawns[p2_sp_idx] = true
 		var p2_sp: Array = spawns[p2_sp_idx] if spawns.size() > 1 else [mini(int(spawns[0][0]) + 4, _cols - 2), mini(int(spawns[0][1]) + 4, _rows - 2)]
 		var p2_color := Session.get_team_color(p2_team_idx)
 		var p2_mount := "Tank" if map_has_tank else ""
 		var p2_skin := Session.user2_equipped_bomb_skin if Session.is_2p else "Bomb/Bomb00"
-		_players.append(_create_player(1, p2_name, p2_char, Vector2i(int(p2_sp[0]), int(p2_sp[1])), p2_color, p2_is_bot, p2_skin, p2_mount))
+		var p2_node: CGOBomber = _create_player(1, p2_name, p2_char, Vector2i(int(p2_sp[0]), int(p2_sp[1])), p2_color, p2_is_bot, p2_skin, p2_mount)
+		p2_node.team_id = p2_team_idx
+		if Session.is_2p and not p2_is_bot:
+			p2_node.set_local_player(1, true)
+		_players.append(p2_node)
+
+	# Mode 16/32: roll start-of-match replacements (e.g. Mèo Ú) & schedule mid-match Stalker/Santa invasion (0x785BB2/0x78337A)
+	var ai_event_slots: Dictionary = {}
+	var ai_event_cfg: Dictionary = CComponentAddOnAIClass.load_event_config() if is_ai_battle else {}
+	_ai_event_cfg_cache = ai_event_cfg
+	_ai_mid_match_event = {}
+	if is_instance_valid(_ai_event_banner):
+		_ai_event_banner.queue_free()
+		_ai_event_banner = null
+	if is_instance_valid(_ai_result_tip):
+		_ai_result_tip.queue_free()
+		_ai_result_tip = null
+	if is_ai_battle:
+		var raw_ai_slots: Dictionary = {}
+		for slot_i in extra_slots:
+			if slot_i >= 4:
+				raw_ai_slots[slot_i] = Session.get_room_slot_cosmetics(slot_i)
+		var total_members: int = _players.size() + extra_slots.size()
+		_ai_mid_match_event = CComponentAddOnAIClass.schedule_mid_match_event(ai_event_cfg, null, total_members)
+		if not raw_ai_slots.is_empty():
+			var start_only_cfg: Dictionary = ai_event_cfg.duplicate(true)
+			var start_evs: Array = []
+			for ev_v in start_only_cfg.get("events", []):
+				if ev_v is Dictionary and int((ev_v as Dictionary).get("mid_match_trigger_remaining_ms", 0)) <= 0:
+					start_evs.append(ev_v)
+			start_only_cfg["events"] = start_evs
+			var ev_res: Dictionary = CComponentAddOnAIClass.apply_event_replacements(raw_ai_slots, start_only_cfg, null, total_members)
+			ai_event_slots = ev_res.get("slots", {})
+
+	# Spawn all configured Prepare room slots 1..7 (bots, AI Battle slots 4..7, or co-op allies)
+	var next_pid: int = _players.size()
+	for slot_i in extra_slots:
+		var eq_slot: Dictionary = (ai_event_slots[slot_i] as Dictionary) if ai_event_slots.has(slot_i) else Session.get_room_slot_cosmetics(slot_i)
+		var s_char := str(eq_slot.get("char", "Character/N01"))
+		if s_char == "" or s_char == "Character/Random" or s_char == "Random":
+			s_char = Session.roll_random_character()
+		var s_cid: int = CComponentAddOnAIClass.infer_ai_char_id(eq_slot)
+		var s_nick := str(eq_slot.get("nick", "Bot %d" % (slot_i + 1)))
+		var s_is_bot: bool = bool(eq_slot.get("is_bot", true)) or (is_ai_battle and slot_i >= 4)
+		var s_team_idx: int = int(eq_slot.get("team_color_idx", slot_i % 8))
+		if is_ai_battle and slot_i >= 4 and s_team_idx == Session.team_color_idx:
+			s_team_idx = (Session.team_color_idx + 1) % 8
+		elif is_pve_stage_clear:
+			s_team_idx = Session.team_color_idx
+		var s_sp_idx: int = _pick_next_spawn_idx(spawns.size(), posmod(slot_i, spawns.size()), used_spawns)
+		used_spawns[s_sp_idx] = true
+		var s_sp: Array = spawns[s_sp_idx]
+		var s_color := Session.get_team_color(s_team_idx)
+		var s_mount := "Tank" if map_has_tank else str(eq_slot.get("mount", ""))
+		var s_skin := str(eq_slot.get("bomb_skin", ""))
+		if (s_skin == "" or s_skin == "Bomb/Bomb00") and is_ai_battle and s_cid >= 20:
+			s_skin = CComponentAddOnAIClass.get_npc_default_bomb_skin(s_cid, ai_event_cfg)
+		if s_skin == "":
+			s_skin = "Bomb/Bomb00"
+		# Respect 0x6E1E5A (skip all 9 cosmetics on char 26/38) & 0x6E1E6F (skip hat on Santa 37)
+		var spawn_eq: Dictionary = {} if s_cid in [26, 38] else eq_slot.duplicate(true)
+		if s_cid == 37:
+			spawn_eq.erase("hat")
+		var s_node: CGOBomber = _create_player(next_pid, s_nick, s_char, Vector2i(int(s_sp[0]), int(s_sp[1])), s_color, s_is_bot, s_skin, s_mount, spawn_eq)
+		s_node.team_id = s_team_idx
+		var ai_lv: int = int(eq_slot.get("ai_level", 0))
+		s_node.set_meta("ai_level", ai_lv)
+		if str(eq_slot.get("event_id", "")) != "":
+			s_node.set_meta("event_id", str(eq_slot["event_id"]))
+			s_node.set_meta("event_type", int(eq_slot.get("event_type", 0)))
+		if is_ai_battle and s_is_bot:
+			s_node.set_meta("ai_startup_ticks", CComponentAddOnAIClass.AI_STARTUP_DELAY_TICKS)
+			# Equip per-level starting active items from ai_battle_events.json (Needle/Shield/Spring)
+			var loadout: Dictionary = CComponentAddOnAIClass.get_level_loadout(ai_lv, ai_event_cfg)
+			var n_needle: int = int(loadout.get("needle", 0))
+			var n_shield: int = int(loadout.get("shield", 0))
+			var n_spring: int = int(loadout.get("spring", 0))
+			if n_needle > 0:
+				s_node.item_box.add_item("Item/ItemNiddle", n_needle, 23, 0, "Item/Niddle")
+			if n_shield > 0:
+				s_node.item_box.add_item("Item/ItemShield", n_shield, 29, 2000, "Item/Shield")
+			if n_spring > 0:
+				s_node.item_box.add_item("Spring", n_spring, 26, 0, "Item/Spring")
+			var start_fx: String = str(eq_slot.get("start_effect", ""))
+			if start_fx == "":
+				start_fx = CComponentAddOnAIClass.get_npc_start_effect(s_cid)
+			if start_fx != "":
+				s_node.set_meta("start_effect", start_fx)
+				_spawn_ai_start_effect(s_node, start_fx)
+			var ev_id: String = str(eq_slot.get("event_id", ""))
+			if ev_id == "stalker":
+				_show_ai_say_bubble(s_node, CComponentAddOnAIClass.get_ai_say_line("stalker_in", ai_event_cfg))
+			elif ev_id == "meo_u":
+				_show_ai_say_bubble(s_node, CComponentAddOnAIClass.get_ai_say_line("meo_u_in", ai_event_cfg))
+			elif ev_id == "santa":
+				_show_ai_say_bubble(s_node, CComponentAddOnAIClass.get_ai_say_line("santa_in", ai_event_cfg))
+		_players.append(s_node)
+		next_pid += 1
 
 	_spawn_monsters(m)
 	_update_scrolling_camera(0.0, true)
 
-	_match_seconds_left = 180.0
+	# Match duration from StageClearScript playTime (0x70A647) or Classic default 180s
+	var match_sec := 180
+	if _monster_comp != null and _monster_comp.stage_script != null:
+		var pt_ms := int(_monster_comp.stage_script.options.get("play_time_ms", 0))
+		if pt_ms > 0:
+			match_sec = maxi(30, pt_ms / 1000)
+	_stage_ctrl.start_match(match_sec, mini(60, match_sec / 3))
+	_match_seconds_left = _stage_ctrl.get_remaining_seconds()
 	_match_over = false
 	_match_over_timer = 0.0
+	_pending_next_stage = ""
+	_stage_change_timer = 0.0
 
 	# Match start announcement and animated banner (exact screen positions in CGOGlyph)
 	AudioManager.play_sfx("Ntc_GameStart")
@@ -783,8 +1178,199 @@ func _register_script_monster(mon: CGOBossMonClass) -> void:
 				if target_cls == 0 or int(other.get("obj_class")) == target_cls:
 					other.start_action_list(list_name)
 	)
+	mon.say_requested.connect(func(src: CGOBossMonClass, txt: String) -> void:
+		_show_monster_say_bubble(src, txt)
+	)
+	mon.mode_id = game_mode_id
 	add_child(mon)
 	_monsters.append(mon)
+
+func _spawn_ai_start_effect(bomber: CGOBomber, sprite_path: String) -> void:
+	# Exact 0x786860: plays Effect/AIBattleStartGirl|Boy|Stalker once on spawn if unpacked in Assets/fx
+	var f0 := SpriteDB.get_frame(sprite_path, 0)
+	if f0.is_empty():
+		return
+	var frames: Array[Dictionary] = [f0]
+	for fi in range(1, 32):
+		var fr := SpriteDB.get_frame(sprite_path, fi)
+		if fr.is_empty():
+			break
+		frames.append(fr)
+	var fx := Sprite2D.new()
+	fx.name = "AIStartEffect"
+	fx.centered = false
+	fx.position = Vector2(0, -39)
+	fx.z_as_relative = false
+	fx.z_index = CGameObject.Z_HUD_BASE + 25
+	fx.texture = f0.texture
+	fx.offset = f0.offset
+	bomber.add_child(fx)
+	var tw := bomber.create_tween()
+	for fi in range(1, frames.size()):
+		var fr: Dictionary = frames[fi]
+		tw.tween_interval(0.06)
+		tw.tween_callback(func() -> void:
+			if is_instance_valid(fx):
+				fx.texture = fr.texture
+				fx.offset = fr.offset
+		)
+	tw.tween_interval(0.06)
+	tw.tween_callback(func() -> void:
+		if is_instance_valid(fx):
+			fx.queue_free()
+	)
+
+func _show_ai_say_bubble(bomber: CGOBomber, txt: String) -> void:
+	if bomber == null or not is_instance_valid(bomber) or txt.is_empty():
+		return
+	var bubble := bomber.get_node_or_null("AISayBubble") as PanelContainer
+	if bubble == null:
+		bubble = PanelContainer.new()
+		bubble.name = "AISayBubble"
+		bubble.z_as_relative = false
+		bubble.z_index = CGameObject.Z_HUD_BASE + 30
+		bubble.position = Vector2(-28, -74)
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(1.0, 1.0, 0.94, 0.95)
+		sb.border_color = Color(0.15, 0.15, 0.2, 1.0)
+		sb.set_border_width_all(1)
+		sb.set_corner_radius_all(4)
+		sb.content_margin_left = 5
+		sb.content_margin_right = 5
+		sb.content_margin_top = 2
+		sb.content_margin_bottom = 2
+		bubble.add_theme_stylebox_override("panel", sb)
+		var lbl := Label.new()
+		lbl.name = "Lbl"
+		lbl.add_theme_font_size_override("font_size", 11)
+		lbl.add_theme_color_override("font_color", Color(0.1, 0.1, 0.15, 1.0))
+		bubble.add_child(lbl)
+		bomber.add_child(bubble)
+	(bubble.get_node("Lbl") as Label).text = txt
+	bubble.visible = true
+	var tw := bomber.create_tween()
+	tw.tween_interval(2.4)
+	tw.tween_callback(func() -> void:
+		if is_instance_valid(bubble):
+			bubble.visible = false
+	)
+
+func _show_ai_event_banner(sprite_path: String, screen_pos: Vector2) -> void:
+	# Exact sub_78337A (0x783466..0x78353e): Game/StokerImg@(437,386) or Game/SantaImg@(429,382) for 60 frames (2.0s)
+	if sprite_path.is_empty():
+		return
+	var f0 := SpriteDB.get_frame(sprite_path, 0)
+	if f0.is_empty():
+		return
+	if is_instance_valid(_ai_event_banner):
+		_ai_event_banner.queue_free()
+	var sp := Sprite2D.new()
+	sp.name = "AIEventBanner"
+	sp.centered = false
+	sp.texture = f0.texture
+	sp.position = screen_pos - f0.offset
+	sp.z_index = CGameObject.Z_HUD_BASE + 90
+	add_child(sp)
+	_ai_event_banner = sp
+	var tw := create_tween()
+	tw.tween_interval(2.0)
+	tw.tween_callback(func() -> void:
+		if is_instance_valid(sp):
+			sp.queue_free()
+		if _ai_event_banner == sp:
+			_ai_event_banner = null
+	)
+
+func trigger_ai_mid_match_event(ev_override: Dictionary = {}) -> CGOBomber:
+	# Exact sub_78393D -> sub_78337A: mid-match Stalker (36) or Santa (39) invasion, Idol invincibility + corner retreat
+	var ev: Dictionary = ev_override if not ev_override.is_empty() else _ai_mid_match_event
+	var cid: int = int(ev.get("char_id", 36))
+	var binfo: Dictionary = CComponentAddOnAIClass.get_event_banner_info(cid)
+	var ev_type: int = int(ev.get("event_type", binfo.get("event_type", 1)))
+	_ai_mid_match_event = ev.duplicate(true)
+	_ai_mid_match_event["event_type"] = ev_type
+	_ai_mid_match_event["triggered"] = true
+	var ev_char: String = CComponentAddOnAIClass.char_id_to_asset(cid)
+	var ev_nick: String = str(ev.get("nick", CComponentAddOnAIClass.get_npc_display_name(cid, _ai_event_cfg_cache)))
+	# Pick a walkable spawn tile farthest from P1
+	var p1_cell: Vector2i = _players[0].cell if not _players.is_empty() else Vector2i(1, 1)
+	var spawn_cell := Vector2i(_cols / 2, _rows / 2)
+	var best_dist := -1
+	for r in range(_rows):
+		for c in range(_cols):
+			if get_tile_kind(c, r) != 0:
+				continue
+			var d: int = abs(c - p1_cell.x) + abs(r - p1_cell.y)
+			if d > best_dist:
+				best_dist = d
+				spawn_cell = Vector2i(c, r)
+	var ev_team: int = (Session.team_color_idx + 1) % 8
+	var ev_bot: CGOBomber = _create_player(_players.size(), ev_nick, ev_char, spawn_cell, Session.get_team_color(ev_team), true, "Bomb/Bomb00", "", {})
+	ev_bot.team_id = ev_team
+	ev_bot.set_meta("ai_level", 0)
+	ev_bot.set_meta("is_event_npc", true)
+	ev_bot.set_meta("event_id", str(ev.get("event_id", "stalker" if cid == 36 else "santa")))
+	ev_bot.set_meta("event_type", ev_type)
+	ev_bot.set_meta("instant_win_on_kill", bool(ev.get("instant_win_on_kill", true)))
+	_players.append(ev_bot)
+	var start_fx: String = str(ev.get("start_effect", CComponentAddOnAIClass.get_npc_start_effect(cid)))
+	if start_fx != "":
+		ev_bot.set_meta("start_effect", start_fx)
+		_spawn_ai_start_effect(ev_bot, start_fx)
+	# Cut-in banner & SFX 443 (Wave/Cha_AppearStalker)
+	_show_ai_event_banner(str(ev.get("banner_sprite", binfo.get("banner_sprite", ""))), ev.get("banner_pos", binfo.get("banner_pos", Vector2(437, 386))))
+	AudioManager.play_sfx(str(ev.get("sfx", binfo.get("sfx", "Cha_AppearStalker"))))
+	# Mark all other alive AI Idols invincible (0x59C894) & retreat to corner (CAIGoalAvoidStalker 0x78B0B9)
+	var say_key: String = str(ev.get("say_key", binfo.get("say_key", "stalker_in")))
+	var say_line: String = CComponentAddOnAIClass.get_ai_say_line(say_key, _ai_event_cfg_cache)
+	for pl: CGOBomber in _players:
+		if pl != ev_bot and pl.is_bot and pl.alive and not bool(pl.get_meta("is_event_npc", false)):
+			pl.set_meta("avoid_stalker_invincible", true)
+			pl.set_meta("avoid_event_type", ev_type)
+			pl.set_meta("ai_goal", "avoid_stalker")
+			pl.bot_target_cell = Vector2i(-1, -1)
+			if say_line != "":
+				_show_ai_say_bubble(pl, say_line)
+	return ev_bot
+
+func _show_monster_say_bubble(mon: CGOBossMonClass, txt: String) -> void:
+	if mon == null or not is_instance_valid(mon) or txt.is_empty():
+		return
+	var bubble := mon.get_node_or_null("MonSayBubble") as PanelContainer
+	if bubble == null:
+		bubble = PanelContainer.new()
+		bubble.name = "MonSayBubble"
+		bubble.z_as_relative = false
+		bubble.z_index = CGameObject.Z_HUD_BASE + 30
+		var bubble_y := -float(maxi(mon.collision_size.y, 48)) - 48.0
+		bubble.position = Vector2(2, bubble_y)
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(1.0, 1.0, 0.94, 0.95)
+		sb.border_color = Color(0.15, 0.15, 0.2, 1.0)
+		sb.set_border_width_all(1)
+		sb.set_corner_radius_all(4)
+		sb.content_margin_left = 5
+		sb.content_margin_right = 5
+		sb.content_margin_top = 2
+		sb.content_margin_bottom = 2
+		bubble.add_theme_stylebox_override("panel", sb)
+		var lbl := Label.new()
+		lbl.name = "Lbl"
+		lbl.add_theme_font_size_override("font_size", 11)
+		lbl.add_theme_color_override("font_color", Color(0.1, 0.1, 0.15, 1.0))
+		bubble.add_child(lbl)
+		mon.add_child(bubble)
+	var lb := bubble.get_node("Lbl") as Label
+	lb.text = txt
+	bubble.visible = true
+	var token := int(bubble.get_meta("tok", 0)) + 1
+	bubble.set_meta("tok", token)
+	var tree := get_tree()
+	if tree != null:
+		tree.create_timer(1.8).timeout.connect(func() -> void:
+			if is_instance_valid(bubble) and int(bubble.get_meta("tok", 0)) == token:
+				bubble.visible = false
+		)
 
 func _on_monster_attack_requested(mon: CGOBossMonClass, attack_info: Dictionary) -> void:
 	if _match_over or mon == null or not mon.alive:
@@ -821,6 +1407,9 @@ func _on_monster_attack_requested(mon: CGOBossMonClass, attack_info: Dictionary)
 
 func _spawn_monsters(m: Dictionary) -> void:
 	_monster_comp = null
+	_skill_table = null
+	if game_mode_id == CComponentClass.MODE_RPG:
+		_skill_table = CSkillTableManClass.query_rpg_skill_table()
 	if not _is_monster_arena_map(m):
 		return
 	var script_xml: String = m.get("script_xml", "")
@@ -834,11 +1423,35 @@ func _spawn_monsters(m: Dictionary) -> void:
 		_monster_comp = CMonsterComponentClass.new(CComponentClass.MODE_STAGE_CLEAR, self)
 
 	if _monster_comp.load_script_xml(script_xml):
+		var cur_map_code: String = str(_maps[_cur]) if _cur >= 0 and _cur < _maps.size() else initial_map
+		if game_mode_id in [CComponentClass.MODE_STAGE_CLEAR, CComponentClass.MODE_MON_SEASON2, CComponentClass.MODE_SNOW_BEAR]:
+			if _dyn_map_man == null:
+				_dyn_map_man = CDynamicMapManClass.new()
+			_monster_comp.configure_stage_progression(
+				_dyn_map_man.get_stage_index(cur_map_code),
+				_dyn_map_man.get_next_stage(cur_map_code)
+			)
+		else:
+			_monster_comp.configure_stage_progression(0, "")
 		_monster_comp.grid_cols = _cols
 		_monster_comp.grid_rows = _rows
+		if _monster_comp.stage_script != null:
+			var st_name := String(_monster_comp.stage_script.options.get("skill_table_name", ""))
+			if not st_name.is_empty():
+				_skill_table = CSkillTableManClass.query_skill_table(st_name)
+			if not _monster_comp.stage_script.special_tiles.get_entries().is_empty():
+				attach_special_tiles(_monster_comp.stage_script.special_tiles)
+		if not _monster_comp.stage_cleared.is_connected(_on_monster_stage_cleared):
+			_monster_comp.stage_cleared.connect(_on_monster_stage_cleared)
 		_monster_comp.spawn_start_monsters(func(mon: CGOBossMonClass) -> void:
 			_register_script_monster(mon)
 		)
+		if game_mode_id == CComponentClass.MODE_MON_SEASON2:
+			for pl: CGOBomber in _players:
+				pl.init_mode_hp(3)
+		elif game_mode_id == CComponentClass.MODE_RPG:
+			for pl: CGOBomber in _players:
+				pl.init_mode_hp(100)
 		return
 
 	# Fallback for legacy maps without <ScriptObject> blocks
@@ -857,7 +1470,9 @@ func _spawn_monsters(m: Dictionary) -> void:
 			_monsters.append(egg)
 			continue
 		var mon: Node2D = CGONpcBasicMonClass.new()
-		mon.setup(mon_id, x, y, 70.0, _roll_drop_item(), 1)
+		var mon_drop_id: int = _game_item_man.roll_guaranteed_item()
+		var mon_drop_code: String = str(CItemAttrClass.get_item_by_id(mon_drop_id).get("code", "")) if mon_drop_id >= 0 else ""
+		mon.setup(mon_id, x, y, 70.0, mon_drop_code, 1)
 		mon.map_origin = _cur_origin
 		mon.set_cell(x, y)
 		mon.drop_spawned.connect(func(code: String, c: Vector2i) -> void:
@@ -869,17 +1484,30 @@ func _spawn_monsters(m: Dictionary) -> void:
 func _fire_dart(p: CGOBomber) -> void:
 	if not p.alive or p.in_bubble or _match_over:
 		return
-	var dart = p.try_fire_dart()
+	var find_bomb := func(c: Vector2i) -> Node2D:
+		return _map_action_bomb.get_bomb_at(c.x, c.y) if _map_action_bomb != null else null
+	var is_blocked := func(c: Vector2i) -> bool:
+		return get_tile_kind(c.x, c.y) in [1, 2]
+	var rc: Dictionary = CGODartClass.raycast(p.cell, p.dir, _cols, _rows, find_bomb, is_blocked)
+	var dart = p.try_fire_dart(int(rc.distance_px), rc.hit_bomb as Node2D)
 	if dart != null:
 		dart.map_origin = _cur_origin
 		add_child(dart)
 		_darts.append(dart)
-		AudioManager.play_sfx("Wave/Dart")
+		AudioManager.play_sfx("Itm_ThrowDart") # CA.exe SFX 160 @ 0xE35674
 
-func _create_player(id: int, p_name: String, char_code: String, grid_pos: Vector2i, team_color: Color, is_bot: bool, bomb_skin := "", initial_mount := "") -> CGOBomber:
+func _pick_next_spawn_idx(spawn_count: int, preferred: int, used: Dictionary) -> int:
+	if spawn_count <= 0:
+		return 0
+	for offset in range(spawn_count):
+		var cand := posmod(preferred + offset, spawn_count)
+		if not used.has(cand):
+			return cand
+	return posmod(preferred, spawn_count)
+
+func _create_player(id: int, p_name: String, char_code: String, grid_pos: Vector2i, team_color: Color, is_bot: bool, bomb_skin := "", initial_mount := "", slot_eq: Dictionary = {}) -> CGOBomber:
 	var p: CGOBomber = get_active_component().create_bomber()
 	p.map_origin = _cur_origin
-	var attr: Dictionary = _bomber_attrs.get(char_code, {})
 	var eq := {}
 	if id == 0:
 		eq = {
@@ -887,15 +1515,118 @@ func _create_player(id: int, p_name: String, char_code: String, grid_pos: Vector
 			"cloth": Session.equipped_cloth,
 			"face": Session.equipped_face,
 			"char_deco": Session.equipped_char_deco,
-			"id_deco": Session.equipped_id_deco
+			"id_deco": Session.equipped_id_deco,
+			"afterimage_style": Session.equipped_afterimage_style,
+			"afterimage_speed_boost": Session.equipped_afterimage_speed_boost,
 		}
-	p.setup(id, p_name, char_code, grid_pos.x, grid_pos.y, team_color, is_bot, bomb_skin, initial_mount, attr, eq)
+	elif not slot_eq.is_empty():
+		eq = {
+			"hat": str(slot_eq.get("hat", "")),
+			"cloth": str(slot_eq.get("cloth", "")),
+			"face": str(slot_eq.get("face", "")),
+			"char_deco": str(slot_eq.get("char_deco", "")),
+			"id_deco": str(slot_eq.get("id_deco", "")),
+			"afterimage_style": int(slot_eq.get("afterimage_style", 255)),
+			"afterimage_speed_boost": bool(slot_eq.get("afterimage_speed_boost", false)),
+		}
+	p.setup(id, p_name, char_code, grid_pos.x, grid_pos.y, team_color, is_bot, bomb_skin, initial_mount, {}, eq)
 	if id == 0 and not is_bot:
 		Session.get_inventory_man().apply_to_bomber_item_box(p.item_box)
 	p.bomb_requested.connect(_on_bomber_bomb_requested)
 	p.tank_shot.connect(_on_bomber_tank_shot)
+	p.died.connect(_on_bomber_died)
+	p.tile33_lookup_cb = get_tile33_type
+	p.tile33_bounce.connect(_on_bomber_tile33_bounce)
 	add_child(p)
 	return p
+
+func _on_bomber_tile33_bounce(_p: CGOBomber, hit_cell: Vector2i, act: String, sfx_id: int) -> void:
+	# From 0x44D47D (redirect -> CGOSnowDustEffect 0x585D54 + SFX 523; SnowBoom -> sub_7322B5 + SFX 521)
+	if act == "redirect":
+		_spawn_snow_dust_effect(hit_cell)
+		if sfx_id >= 0:
+			AudioManager.play_sfx_id(sfx_id)
+	elif act == "explode":
+		_on_tile_explode_requested(hit_cell.x, hit_cell.y)
+		if sfx_id >= 0:
+			AudioManager.play_sfx_id(sfx_id)
+
+func _spawn_snow_dust_effect(cell: Vector2i) -> void:
+	# Exact CGOSnowDustEffect::Init (0x585D54): Effect/SnowDust one-shot at cell anchor
+	var f0 := SpriteDB.get_frame(CTileInfo.TILE33_SNOW_DUST_SPRITE, 0)
+	if f0.is_empty():
+		return
+	var frames: Array[Dictionary] = [f0]
+	for fi in range(1, 24):
+		var fr := SpriteDB.get_frame(CTileInfo.TILE33_SNOW_DUST_SPRITE, fi)
+		if fr.is_empty():
+			break
+		frames.append(fr)
+	var fx := Sprite2D.new()
+	fx.name = "SnowDustEffect"
+	fx.centered = false
+	fx.position = get_cell_anchor(cell.x, cell.y)
+	fx.z_index = CGameObject.calc_row_z(cell.y, CGameObject.Z_SUB_FLAME + 1)
+	fx.texture = f0.texture
+	fx.offset = f0.offset
+	add_child(fx)
+	var tw := create_tween()
+	for fi in range(1, frames.size()):
+		var fr: Dictionary = frames[fi]
+		tw.tween_interval(0.03)
+		tw.tween_callback(func() -> void:
+			if is_instance_valid(fx):
+				fx.texture = fr.texture
+				fx.offset = fr.offset
+		)
+	tw.tween_interval(0.03)
+	tw.tween_callback(func() -> void:
+		if is_instance_valid(fx):
+			fx.queue_free()
+	)
+
+func _on_bomber_died(p: CGOBomber) -> void:
+	# From CItemMan::CollectDeathDropItems (0x89C7B1) -> CPlayMap::DropItemFromBomber (0x71FC77)
+	if p == null:
+		return
+	if bool(p.get_meta("is_event_npc", false)):
+		# Exact 0x70AF9C (Item/AIBattleEventReward) + 0x5898BB (Item/AIBattleE_RewardEffect) + SFX 197 (Ui_AIBattleReward)
+		spawn_floating_item(p.cell, "Item/AIBattleEventReward", 10, p.position, -1, false)
+		_spawn_ai_start_effect(p, "Item/AIBattleE_RewardEffect")
+		AudioManager.play_sfx("Ui_AIBattleReward")
+		if bool(p.get_meta("instant_win_on_kill", false)) and not _match_over and embedded:
+			_finish_match_with_result("win")
+	if _game_item_man == null:
+		return
+	var drop_pct: int = get_active_component().get_death_drop_pct()
+	var drop_uids: Array[int] = _game_item_man.collect_death_drop_uids(p.player_id, drop_pct)
+	_drop_uids_near_bomber(p, drop_uids)
+
+func _drop_uids_near_bomber(p: CGOBomber, drop_uids: Array[int]) -> void:
+	if p == null or _game_item_man == null or drop_uids.is_empty():
+		return
+	var open_cells: Array[Vector2i] = []
+	for radius in range(1, 4):
+		for dy in range(-radius, radius + 1):
+			for dx in range(-radius, radius + 1):
+				if abs(dx) != radius and abs(dy) != radius:
+					continue
+				var c := Vector2i(p.cell.x + dx, p.cell.y + dy)
+				if c.x < 0 or c.x >= _cols or c.y < 0 or c.y >= _rows:
+					continue
+				if get_tile_kind(c.x, c.y) != 0:
+					continue
+				if _game_item_man.get_grid_item(c) != null:
+					continue
+				open_cells.append(c)
+	for idx in range(mini(drop_uids.size(), open_cells.size())):
+		var uid: int = drop_uids[idx]
+		var attr_id: int = int(_game_item_man.runtime_slots[uid].attr_id)
+		var info: Dictionary = CItemAttrClass.get_item_by_id(attr_id)
+		var code: String = str(info.get("code", info.get("name", "")))
+		if code == "":
+			continue
+		spawn_floating_item(open_cells[idx], code, 10, p.position, -1, false, uid)
 
 func _update_player_visuals(p: Variant) -> void:
 	if p is CGOBomber:
@@ -923,7 +1654,7 @@ func _move_player(p: CGOBomber, move_dir: Vector2, delta: float) -> void:
 		_box_push_hold.erase(p.player_id)
 
 	p.on_special_ground = _rail_ground_cells.has(p.cell)
-	p.move(move_dir, delta, _can_player_fit)
+	p.move(move_dir, delta, _can_player_fit, _move_bomber_step)
 	_apply_conveyor_push(p, delta, move_dir)
 	_clamp_2p_viewport_leash(p)
 	_check_ground_trap(p, move_dir)
@@ -950,6 +1681,61 @@ func _clamp_2p_viewport_leash(p: CGOBomber) -> void:
 		var nc := clampi(int(round((pos.x - _cur_origin.x) / float(CELL))), 0, _cols - 1)
 		var nr := clampi(int(round((pos.y - _cur_origin.y - 39.0) / float(CELL))), 0, _rows - 1)
 		p.cell = Vector2i(nc, nr)
+
+func _try_use_spring_for(p: CGOBomber) -> int:
+	# From CA.exe sub_59A458 + sub_5CA183 (no_spring) + sub_72C18E (wall/box/special_ground/bomb) + sub_5C1027/sub_5C0EE2 + sub_72906D (2P leash)
+	var ot_d: int = CGOBomber.bomber_dir_to_ot_dir(p.dir)
+	var is_no_spring_cb := func(gp: Vector2i) -> bool:
+		var t_obj: Variant = _tiles.get(gp, null)
+		if t_obj != null and t_obj.tile_info != null and bool(t_obj.tile_info.no_spring):
+			return true
+		var p_obj: Variant = _passable_tiles.get(gp, null)
+		if p_obj is CGOTilePassableClass and p_obj.tile_info != null and bool(p_obj.tile_info.no_spring):
+			return true
+		return false
+	var can_exit_start_cb := func(gp: Vector2i, exit_ot_dir: int) -> bool:
+		var p_obj: Variant = _passable_tiles.get(gp, null)
+		if p_obj is CGOTilePassableClass:
+			return (p_obj as CGOTilePassableClass).is_player_passable_from_dir(exit_ot_dir)
+		return true
+	var is_blocked_cb := func(gp: Vector2i) -> bool:
+		if get_tile_kind(gp.x, gp.y) in [1, 2]:
+			return true
+		var g_info: Variant = _ground_tiles.get(gp, null)
+		if g_info is CTileInfoClass and g_info.is_special_ground:
+			return true
+		if _map_action_bomb != null and _map_action_bomb.has_bomb_at(gp.x, gp.y):
+			return true
+		for mon in _monsters: # sub_729826 (0x9C5C78): blocking alive NPC/monster (full multi-cell boss footprint)
+			if not is_instance_valid(mon) or not bool(mon.get("alive")):
+				continue
+			if mon is CGOBossMonClass:
+				if (mon as CGOBossMonClass).occupies_cell(gp):
+					return true
+			elif mon.get("cell") == gp:
+				return true
+		var p_obj: Variant = _passable_tiles.get(gp, null)
+		if p_obj is CGOTilePassableClass and not (p_obj as CGOTilePassableClass).is_player_passable_from_dir((ot_d + 2) % 4):
+			return true
+		return false
+	var can_land_cb := func(target_gp: Vector2i) -> bool:
+		if not Session.is_2p or (_cols <= 15 and _rows <= 13):
+			return true
+		if _players.size() < 2 or not is_instance_valid(_players[0]) or not is_instance_valid(_players[1]):
+			return true
+		if not _players[0].alive or not _players[1].alive:
+			return true
+		if p != _players[0] and p != _players[1]:
+			return true
+		var other: CGOBomber = _players[1] if p == _players[0] else _players[0]
+		var tx: float = _cur_origin.x + float(target_gp.x * CELL)
+		var ty: float = _cur_origin.y + float(target_gp.y * CELL + 39)
+		if _cols > 15 and absf(tx - other.position.x) > 560.0:
+			return false
+		if _rows > 13 and absf(ty - other.position.y) > 480.0:
+			return false
+		return true
+	return p.try_use_spring(is_blocked_cb, _cols, _rows, is_no_spring_cb, can_exit_start_cb, can_land_cb)
 
 func _apply_conveyor_push(p: CGOBomber, delta: float, move_dir := Vector2.ZERO) -> void:
 	# From sub_5BFA43 (CGOTileGround::ApplyConveyor): b[12] px/tick, center-pull b[16], push-out b[20]
@@ -985,8 +1771,11 @@ func place_ground_trap(gp: Vector2i, trap_type: int, owner_id: int = -1) -> bool
 		gp, trap_type, owner_id, _cols, _rows, get_tile_kind(gp.x, gp.y),
 		_ground_tiles.get(gp, null), _cur_origin, self, get_cell_anchor(gp.x, gp.y), SpriteDB
 	)
-	if placed and trap_type == CGOTileGroundClass.TRAP_BANANA:
-		AudioManager.play_sfx("Itm_PutBanana")
+	if placed:
+		match trap_type:
+			CGOTileGroundClass.TRAP_BANANA: AudioManager.play_sfx("Itm_PutBanana")
+			CGOTileGroundClass.TRAP_BOND: AudioManager.play_sfx("Itm_PutBond")
+			_: AudioManager.play_sfx("Itm_PutTrap")
 	return placed
 
 func _check_ground_trap(p: CGOBomber, move_dir: Vector2) -> void:
@@ -995,8 +1784,10 @@ func _check_ground_trap(p: CGOBomber, move_dir: Vector2) -> void:
 		p, move_dir, _ground_tiles.get(p.cell, null), _can_player_fit,
 		get_cell_anchor(p.cell.x, p.cell.y), _destroy_player_mount
 	)
-	if triggered == CGOTileGroundClass.TRAP_BANANA:
-		AudioManager.play_sfx("Itm_UseBanana")
+	match triggered:
+		CGOTileGroundClass.TRAP_BANANA: AudioManager.play_sfx("Itm_UseBanana")
+		CGOTileGroundClass.TRAP_BOND: AudioManager.play_sfx("Itm_UseBond")
+		CGOTileGroundClass.TRAP_MINE: AudioManager.play_sfx("Itm_UseTrap")
 
 func _update_player_bush_state(p: CGOBomber, move_dir: Vector2) -> void:
 	# From sub_59F04D / sub_59F107: conceal bomber if either logical cell (v7) or foot-anchor cell (v6, sub_59C48A) is a concealing passable tile
@@ -1076,14 +1867,29 @@ func _check_bomb_kick(p: CGOBomber, move_dir: Vector2) -> void:
 	AudioManager.play_sfx("Cha_KickBomb")
 
 func _check_item_pickup(p: CGOBomber) -> void:
-	if not p.alive or p.in_bubble or not p.can_eat_item():
+	if not p.alive or p.in_bubble or p.spring_ticks > 0 or not p.can_eat_item():
 		return
 	var i := _floating_items.size() - 1
 	while i >= 0:
 		var it: Dictionary = _floating_items[i]
 		if it.grid_pos == p.cell:
+			var go_item: Variant = it.get("go_item", null)
+			if is_instance_valid(go_item) and not go_item.is_pickupable():
+				i -= 1
+				continue # CGOItem::IsPickupable guard (0x5B589E): still popping out or flying
 			var code: String = str(it.item_code)
-			p.apply_item(code)
+			if is_instance_valid(go_item):
+				_game_item_man.on_eat_item(int(go_item.item_uid), int(go_item.attr_id), p, code)
+				_game_item_man.remove_grid_item(it.grid_pos, false)
+				if _game_item_man.last_sfx_id >= 0:
+					AudioManager.play_sfx_id(_game_item_man.last_sfx_id)
+				if _game_item_man.last_green_devil_drop_uid >= 0:
+					var drop_uid: int = _game_item_man.last_green_devil_drop_uid
+					var dropped_attr: int = int(_game_item_man.runtime_slots[drop_uid].attr_id)
+					CGameItemManClass.revert_dropped_stat(dropped_attr, p)
+					_drop_uids_near_bomber(p, [drop_uid])
+			else:
+				p.apply_item(code)
 			AudioManager.play_sfx("Itm_ItemEaten")
 			if is_instance_valid(it.sprite):
 				(it.sprite as Sprite2D).queue_free()
@@ -1101,7 +1907,7 @@ func _check_bubble_touch(p: CGOBomber) -> void:
 		if not other.can_pop_or_rescue():
 			continue # 16-tick grace period (sub_4F3D22)
 		if other.cell == p.cell or p.get_center().distance_to(other.get_center()) < 26.0:
-			if Session.is_2p and p.player_id == 0 and other.player_id == 1:
+			if (Session.is_2p and p.player_id == 0 and other.player_id == 1) or p.team_id == other.team_id:
 				other.rescue()
 				other.cheer()
 				AudioManager.play_sfx("Cha_BomberRelease_SnowBall")
@@ -1136,7 +1942,7 @@ func _place_bomb(p: CGOBomber) -> void:
 		var dir_v := Vector2i(int(CGOBomber.DIR_VECTORS[p.dir].x), int(CGOBomber.DIR_VECTORS[p.dir].y))
 		var target_cell: Vector2i = _map_action_bomb.trace_tank_shot_target(place_cell.x, place_cell.y, dir_v)
 		if target_cell != place_cell:
-			var b: Node2D = _map_action_bomb.place_bomb(place_cell.x, place_cell.y, p.power_cur, p.player_id, skin)
+			var b: Node2D = _map_action_bomb.place_bomb(place_cell.x, place_cell.y, p.get_effective_bomb_power(), p.player_id, skin)
 			if b != null:
 				p.active_bombs += 1
 				b.exploded.connect(func(_b: Node2D) -> void:
@@ -1145,7 +1951,7 @@ func _place_bomb(p: CGOBomber) -> void:
 				b.start_tank_shot(target_cell.x, target_cell.y)
 			return
 		elif not _map_action_bomb.has_bomb_at(place_cell.x, place_cell.y):
-			var b: Node2D = _map_action_bomb.place_bomb(place_cell.x, place_cell.y, p.power_cur, p.player_id, skin)
+			var b: Node2D = _map_action_bomb.place_bomb(place_cell.x, place_cell.y, p.get_effective_bomb_power(), p.player_id, skin)
 			if b != null:
 				p.active_bombs += 1
 				b.exploded.connect(func(_b: Node2D) -> void:
@@ -1156,6 +1962,8 @@ func _place_bomb(p: CGOBomber) -> void:
 
 	if _map_action_bomb.has_bomb_at(place_cell.x, place_cell.y):
 		if p.can_punch_bomb():
+			if p.has_method("can_trigger_multi_bomb") and not p.call("can_trigger_multi_bomb"):
+				return
 			var dir_v := Vector2i(int(CGOBomber.DIR_VECTORS[p.dir].x), int(CGOBomber.DIR_VECTORS[p.dir].y))
 			var b: Node2D = _map_action_bomb.get_bomb_at(place_cell.x, place_cell.y)
 			if b != null and b.get("bomb_state") == CGOBomb.State.IDLE:
@@ -1163,10 +1971,12 @@ func _place_bomb(p: CGOBomber) -> void:
 				_map_action_bomb._active_bombs.erase(place_cell)
 				b.start_throw(target_cell.x, target_cell.y, dir_v)
 				p.trigger_throw_anim()
+				if p.has_method("record_multi_bomb_tick"):
+					p.call("record_multi_bomb_tick")
 				AudioManager.play_sfx("Cha_ThrowBomb")
 		return
 
-	var b: Node2D = _map_action_bomb.place_bomb(place_cell.x, place_cell.y, p.power_cur, p.player_id, skin)
+	var b: Node2D = _map_action_bomb.place_bomb(place_cell.x, place_cell.y, p.get_effective_bomb_power(), p.player_id, skin)
 	if b != null:
 		p.active_bombs += 1
 		b.exploded.connect(func(_b: Node2D) -> void:
@@ -1190,7 +2000,11 @@ func _vec_to_dir_idx(v: Vector2i) -> int:
 	return -1
 
 func has_spike_for_dir(at_cell: Vector2i, dir_idx: int) -> bool:
-	# From sub_7299A8 (CPlayMap::HasSpikeForDir); MoveAbleBox moves its mask with _tiles (sub_729701)
+	# From sub_7299A8 (CPlayMap::HasSpikeForDir) & sub_729A24 (PinGround01 @ 0x71F913 -> 0x72975F -> 0x58F806)
+	if dir_idx == -1:
+		var g_info: Variant = _ground_tiles.get(at_cell, null)
+		if g_info is CTileInfoClass and (g_info as CTileInfoClass).is_pin_ground:
+			return true
 	var p_tile: Variant = _passable_tiles.get(at_cell, null)
 	if p_tile is CGOTilePassableClass and (p_tile as CGOTilePassableClass).detonates_bomb_on_touch():
 		return dir_idx == -1
@@ -1198,6 +2012,10 @@ func has_spike_for_dir(at_cell: Vector2i, dir_idx: int) -> bool:
 	if tile is CGOTileFixedBoxClass or tile is CGOTileMoveAbleBoxClass:
 		if tile.tile_active and not tile.is_broken:
 			return CTileInfoClass.has_spike_for_dir(int(tile.spike_dir_mask), dir_idx)
+	elif tile is CGOTileStaticClass:
+		var smask: int = (tile as CGOTileStaticClass).get_spike_dir_mask()
+		if tile.tile_active and smask != 0:
+			return CTileInfoClass.has_spike_for_dir(smask, dir_idx)
 	return false
 
 func _on_map_action_bomb_placed(bomb: Node2D) -> void:
@@ -1223,10 +2041,31 @@ func _on_map_action_bomb_placed(bomb: Node2D) -> void:
 	_check_pin_tile_detonate(bomb, bomb.cell)
 
 func _check_pin_tile_detonate(bomb: Node2D, at_cell: Vector2i) -> void:
-	# PinTile01 / omni-spike (b[18] != 0 or mask & 0x10 @ sub_58F806): detonate immediately
+	# PinTile01 / omni-spike (b[18] != 0 or mask & 0x10 @ sub_58F806) OR Pushpin ground trap (type 11 param 4)
 	if not is_instance_valid(bomb):
 		return
-	if has_spike_for_dir(at_cell, -1):
+	var pin_hit: bool = has_spike_for_dir(at_cell, -1)
+	if not pin_hit and _game_item_man.ground_traps.has(at_cell):
+		var trap_entry: Dictionary = _game_item_man.ground_traps[at_cell]
+		var g_tile: Variant = trap_entry.get("tile", null)
+		if g_tile != null and int(g_tile.trap_type) == CGOTileGroundClass.TRAP_PUSHPIN:
+			pin_hit = true
+			g_tile.clear_ground_trap()
+			var sp: Variant = trap_entry.get("sprite", null)
+			if is_instance_valid(sp):
+				(sp as Node).queue_free()
+			g_tile.free()
+			_game_item_man.ground_traps.erase(at_cell)
+	if not pin_hit:
+		# CA.exe sub_58F806 -> sub_729009 -> sub_71C8AD -> sub_5B90E6 case 8 (CollisionAttr.bomb)
+		var b_owner: int = int(bomb.get("owner_id")) if bomb.get("owner_id") != null else 0
+		for mon in _monsters:
+			if is_instance_valid(mon) and mon is CGOBossMonClass and (mon as CGOBossMonClass).intersects_bomb_cell(at_cell, b_owner):
+				pin_hit = true
+				if bomb is CGOBomb and (bomb as CGOBomb).bomb_state == CGOBomb.State.SLIDING:
+					(bomb as CGOBomb).bomb_state = CGOBomb.State.IDLE
+				break
+	if pin_hit:
 		if bomb.has_method("explode"):
 			bomb.call_deferred("explode")
 
@@ -1246,6 +2085,7 @@ func _create_flame_at(cell: Vector2i) -> void:
 	_check_players_hit_flames([cell])
 
 func _destroy_floating_item_at(cell: Vector2i) -> void:
+	_game_item_man.remove_grid_item(cell, true)
 	var i := _floating_items.size() - 1
 	while i >= 0:
 		var it: Dictionary = _floating_items[i]
@@ -1259,7 +2099,7 @@ func _destroy_floating_item_at(cell: Vector2i) -> void:
 
 func _check_players_hit_flames(cells: Array[Vector2i]) -> void:
 	for p: CGOBomber in _players:
-		if not p.alive or not p.can_be_hit_by_flame():
+		if not p.alive or not p.can_be_hit_by_flame() or bool(p.get_meta("avoid_stalker_invincible", false)):
 			continue
 		var hb: Rect2 = p.get_flame_hitbox()
 		var total_overlap_area: float = 0.0
@@ -1357,7 +2197,7 @@ func _can_safely_place_bomb(b: CGOBomber, current_danger: Dictionary) -> bool:
 
 	var sim_danger := current_danger.duplicate()
 	sim_danger[b.cell] = true
-	var power: int = b.power_cur
+	var power: int = b.get_effective_bomb_power()
 	for d: Vector2i in [Vector2i(0, 1), Vector2i(0, -1), Vector2i(-1, 0), Vector2i(1, 0)]:
 		for step in range(1, power + 1):
 			var ray_cell: Vector2i = b.cell + d * step
@@ -1391,10 +2231,10 @@ func _direction_to_cell(pos: Vector2, target_cell: Vector2i) -> Vector2:
 	var anchor: Vector2 = get_cell_anchor(target_cell.x, target_cell.y)
 	var diff: Vector2 = anchor - pos
 
-	# Align on perpendicular axis first to avoid clipping corridor obstacles
-	if target_cell.x != cur_col and absf(diff.y) > 4.0:
+	# Align on perpendicular axis only when significantly off-lane (> 10px); Corner Assist handles <= 10px without flipping walk anim
+	if target_cell.x != cur_col and absf(diff.y) > 10.0:
 		return Vector2(0.0, 1.0 if diff.y > 0 else -1.0)
-	if target_cell.y != cur_row and absf(diff.x) > 4.0:
+	if target_cell.y != cur_row and absf(diff.x) > 10.0:
 		return Vector2(1.0 if diff.x > 0 else -1.0, 0.0)
 
 	if absf(diff.x) > absf(diff.y):
@@ -1409,184 +2249,185 @@ func _direction_to_cell(pos: Vector2, target_cell: Vector2i) -> Vector2:
 			return Vector2(1.0 if diff.x > 0 else -1.0, 0.0)
 	return Vector2.ZERO
 
-func _update_bot(b: CGOBomber, delta: float) -> void:
-	if not b.alive or b.in_bubble or _match_over or b.start_ticks > 0:
-		return
-
-	b.ai_timer -= delta
-	var danger_map := get_danger_map()
-	var in_danger := danger_map.has(b.cell)
-
-	# 1. EVASION: If bot is in danger, survival is absolute priority!
-	if in_danger:
-		var is_traversable := func(c: Vector2i) -> bool:
-			if c == b.cell:
-				return true
-			if not is_tile_walkable(c.x, c.y, b.player_id):
-				return false
-			if _map_action_bomb != null:
-				for child in _map_action_bomb.get_children():
-					if child is CGOExplosionClass and child.cell == c:
-						return false
-			return true
-
-		var is_goal := func(c: Vector2i) -> bool:
-			return not danger_map.has(c) and is_tile_walkable(c.x, c.y, b.player_id)
-
-		var esc_path := _find_safe_path(b.cell, is_goal, is_traversable)
-		if not esc_path.is_empty():
-			b.bot_target_cell = esc_path[0]
-			b.bot_dir = _direction_to_cell(b.position, esc_path[0])
-		else:
-			# Fallback: choose any walkable adjacent tile that is not currently an active flame
-			var fallback_dirs := [Vector2(0, 1), Vector2(0, -1), Vector2(-1, 0), Vector2(1, 0)]
-			fallback_dirs.shuffle()
-			for fd in fallback_dirs:
-				var tc: Vector2i = b.cell + Vector2i(int(fd.x), int(fd.y))
-				if is_tile_walkable(tc.x, tc.y, b.player_id):
-					b.bot_dir = fd
-					break
-		_move_player(b, b.bot_dir, delta)
-		return
-
-	# If not in danger, bot is SAFE.
-	# Check if current movement has reached target cell
-	if b.bot_target_cell != Vector2i(-1, -1):
-		if b.cell == b.bot_target_cell:
-			b.bot_target_cell = Vector2i(-1, -1)
-		else:
-			b.bot_dir = _direction_to_cell(b.position, b.bot_target_cell)
-
-	# High level tactical decision
-	if b.ai_timer <= 0.0 or b.bot_target_cell == Vector2i(-1, -1):
-		b.ai_timer = 0.2
-
-		# Priority 1: POP TRAPPED ENEMY (Instant Win!) OR RESCUE TEAMMATE
-		var enemy_in_bubble: CGOBomber = null
-		var friend_in_bubble: CGOBomber = null
-		for pl: CGOBomber in _players:
-			if pl.player_id != b.player_id and pl.alive and pl.in_bubble:
-				if Session.is_2p and pl.team_color == b.team_color:
-					friend_in_bubble = pl
-				else:
-					enemy_in_bubble = pl
-
-		var target_bubble: CGOBomber = enemy_in_bubble if enemy_in_bubble != null else friend_in_bubble
-		if target_bubble != null:
-			var safe_walk := func(c: Vector2i) -> bool:
-				return not danger_map.has(c) and is_tile_walkable(c.x, c.y, b.player_id)
-			var bubble_path := _find_safe_path(b.cell, func(c: Vector2i) -> bool: return c == target_bubble.cell, safe_walk)
-			if not bubble_path.is_empty():
-				b.bot_target_cell = bubble_path[0]
-				b.bot_dir = _direction_to_cell(b.position, bubble_path[0])
-				_move_player(b, b.bot_dir, delta)
-				return
-
-		# Priority 2: COLLECT FLOATING ITEMS
-		if not _floating_items.is_empty():
-			var safe_walk := func(c: Vector2i) -> bool:
-				return not danger_map.has(c) and is_tile_walkable(c.x, c.y, b.player_id)
-			var nearest_item_path: Array[Vector2i] = []
-			var min_dist := 999
-			for it: Dictionary in _floating_items:
-				var ic: Vector2i = it.grid_pos
-				if danger_map.has(ic):
+func _sync_ai_grid(for_bot: CGOBomber) -> void:
+	if _ai_grid_sync_tick != _global_tick:
+		_ai_grid_sync_tick = _global_tick
+		if _ai_grid.cols != _cols or _ai_grid.rows != _rows:
+			_ai_grid.resize(_cols, _rows)
+			_ai_grid_bomb_sig = -1
+		for gy in _rows:
+			for gx in _cols:
+				var gp := Vector2i(gx, gy)
+				var k: int = get_tile_kind(gx, gy)
+				var grid_k: int = CGridManClass.TILE_OPEN
+				if k == 1:
+					grid_k = CGridManClass.TILE_STATIC
+				elif k == 2:
+					grid_k = CGridManClass.TILE_MOVABLE_BOX if (_tiles.get(gp, null) is CGOTileMoveAbleBoxClass) else CGridManClass.TILE_BOX
+				# Note: k == 3 in map_view is CGOTilePassable (bush/tent) which is walkable (TILE_OPEN)
+				_ai_grid.set_tile(gp, grid_k)
+		_ai_grid.clear_danger()
+		var bomb_sig: int = 0
+		var prev_gen: int = _ai_grid.bomb_gen
+		if _map_action_bomb != null:
+			var ab_dict: Dictionary = _map_action_bomb._active_bombs
+			bomb_sig = ab_dict.size()
+			for bc: Vector2i in ab_dict.keys():
+				var b_node: Node2D = ab_dict[bc]
+				if not is_instance_valid(b_node):
 					continue
-				var ipath := _find_safe_path(b.cell, func(c: Vector2i) -> bool: return c == ic, safe_walk)
-				if not ipath.is_empty() and ipath.size() < min_dist:
-					min_dist = ipath.size()
-					nearest_item_path = ipath
+				var pwr: int = int(b_node.get("power")) if b_node.get("power") != null else 1
+				var cd_val: Variant = b_node.get("countdown")
+				var rem_t: int = maxi(1, int(ceil(float(cd_val) / TICK_SEC))) if cd_val != null else 100
+				var elapsed_t: int = maxi(0, 100 - rem_t)
+				var place_t: int = maxi(1, _global_tick - elapsed_t)
+				_ai_grid.add_bomb(bc, pwr, place_t, 100)
+				bomb_sig = bomb_sig * 31 + bc.x * 17 + bc.y * 7 + pwr
+			for child in _map_action_bomb.get_children():
+				if child is CGOExplosionClass:
+					_ai_grid.set_flame(child.cell, _global_tick)
+		if bomb_sig == _ai_grid_bomb_sig:
+			_ai_grid.bomb_gen = prev_gen
+		else:
+			_ai_grid_bomb_sig = bomb_sig
+		_ai_grid.items.clear()
+		for it: Dictionary in _floating_items:
+			_ai_grid.items.append({
+				"cell": it.grid_pos,
+				"item_type": int(it.get("item_type", 0)),
+				"priority": int(it.get("item_type", 0)) in [1, 2, 3, 4],
+			})
+	_ai_grid.enemies.clear()
+	_ai_grid.trapped_allies.clear()
+	for pl: CGOBomber in _players:
+		if pl.player_id == for_bot.player_id or not pl.alive:
+			continue
+		if pl.team_id == for_bot.team_id:
+			if pl.in_bubble:
+				_ai_grid.trapped_allies.append(pl.cell)
+		else:
+			_ai_grid.enemies.append(pl.cell)
 
-			if not nearest_item_path.is_empty() and min_dist <= 8:
-				b.bot_target_cell = nearest_item_path[0]
-				b.bot_dir = _direction_to_cell(b.position, nearest_item_path[0])
-				_move_player(b, b.bot_dir, delta)
+func _update_bot(b: CGOBomber, delta: float) -> void:
+	if not b.alive or _match_over:
+		return
+	# CAIBattleComponent::Update (0x78499e): 76-tick (30ms) startup freeze runs from match tick 0 (in parallel with start_ticks=78)
+	var start_wait: int = int(b.get_meta("ai_startup_ticks", 0))
+	if start_wait > 0:
+		if int(b.get_meta("ai_startup_last_tick", -1)) != _global_tick:
+			b.set_meta("ai_startup_last_tick", _global_tick)
+			b.set_meta("ai_startup_ticks", start_wait - 1)
+		return
+	if b.start_ticks > 0:
+		return
+	var ai_lv: int = int(b.get_meta("ai_level", 0))
+	_sync_ai_grid(b)
+	var ap: CAIPlayerClass = _bot_ai_players.get(b.player_id, null)
+	if ap == null:
+		ap = CAIPlayerClass.new(b.player_id, ai_lv, _ai_grid)
+		_bot_ai_players[b.player_id] = ap
+	var local_pos: Vector2 = b.position - _cur_origin
+	# b.position is cell bottom-left anchor (col*40, row*40+39) -> center is (+20, -20)
+	var center_px := Vector2(local_pos.x + 20.0, local_pos.y - 20.0)
+	var hb := Rect2(center_px.x - 15.0, center_px.y - 15.0, 30.0, 30.0)
+	_ai_ctx_buf["cell"] = b.cell
+	_ai_ctx_buf["local_pos"] = center_px
+	_ai_ctx_buf["hitbox"] = hb
+	_ai_ctx_buf["alive"] = b.alive
+	_ai_ctx_buf["bombs_placed"] = b.active_bombs
+	_ai_ctx_buf["bombs_cap"] = b.get_effective_bomb_capacity()
+	_ai_ctx_buf["bomb_power"] = b.get_effective_bomb_power()
+	_ai_ctx_buf["in_bubble"] = b.in_bubble
+	_ai_ctx_buf["is_shielded"] = b.shield_ticks > 0
+	_ai_ctx_buf["has_shield"] = b.item_box.find_slot_by_type(29) >= 0
+	_ai_ctx_buf["has_needle"] = b.needle_count > 0
+	_ai_ctx_buf["bubble_remaining_ticks"] = maxi(0, b.bubble_max_ticks - b.bubble_ticks)
+	_ai_ctx_buf["grid"] = _ai_grid
+	var eff_lv: int = 0 if ap.think.abilities_nerfed else ai_lv
+	_ai_ctx_buf["ai_level"] = eff_lv
+	_ai_ctx_buf["ability_flags"] = CComponentAddOnAIClass.get_level_abilities(eff_lv).get("flags", [])
+	if str(b.get_meta("ai_goal", "")) == "avoid_stalker" and ap.get_active_goal_id() != 10: # GOAL_AVOID_STALKER (0x78B0B9)
+		var stalker_c := Vector2i(7, 6)
+		for pl: CGOBomber in _players:
+			if pl.alive and bool(pl.get_meta("is_event_npc", false)):
+				stalker_c = pl.cell
+				break
+		_ai_ctx_buf["stalker_cell"] = stalker_c
+		ap.send_event(7, _ai_ctx_buf, _global_tick)
+
+	var act: int = ap.update(_ai_ctx_buf, _global_tick)
+	var active_comp: CComponentClass = get_component(game_mode_id)
+	if active_comp is CAIBattleComponentClass:
+		var ai_comp := active_comp as CAIBattleComponentClass
+		if ai_comp.balancer.update_player(b.player_id, b.position, ap.get_active_goal_id(), b.in_bubble, _global_tick * 30):
+			ap.send_event(3, _ai_ctx_buf, _global_tick)
+	# Exact 0x792a57: ACTION_WAIT (0x2000) suppresses move, stop, bomb, and item
+	if (act & CComponentAddOnAIClass.ACTION_WAIT) != 0:
+		b.bot_dir = Vector2.ZERO
+		if b.in_bubble:
+			return
+	else:
+		if (act & CComponentAddOnAIClass.ACTION_ITEM) != 0:
+			if ap.last_requested_item == "Item/Shield" and b.try_use_shield():
+				_show_ai_say_bubble(b, CComponentAddOnAIClass.get_ai_say_line("use_shield"))
+			elif ap.last_requested_item == "Item/ItemNiddle" and b.use_needle():
+				_show_ai_say_bubble(b, CComponentAddOnAIClass.get_ai_say_line("use_needle"))
+		if b.in_bubble:
+			return
+		if (act & CComponentAddOnAIClass.ACTION_BOMB) != 0:
+			var danger_map := get_danger_map()
+			if _can_safely_place_bomb(b, danger_map):
+				_place_bomb(b)
+				_ai_grid_sync_tick = -1
+		if (act & CComponentAddOnAIClass.ACTION_STOP) != 0:
+			b.bot_dir = Vector2.ZERO
+		else:
+			var step_i := Vector2i.ZERO
+			match (act & CComponentAddOnAIClass.ACTION_MOVE_MASK):
+				1: step_i = Vector2i(-1, 0)
+				2: step_i = Vector2i(0, -1)
+				3: step_i = Vector2i(1, 0)
+				4: step_i = Vector2i(0, 1)
+			if step_i == Vector2i.ZERO:
+				b.bot_dir = Vector2.ZERO
+			else:
+				# CAIGoalMove already applies 0x788924 3-tick pixel steering & 14x14 turn/stop arrival
+				b.bot_dir = Vector2(float(step_i.x), float(step_i.y))
+
+	# Boxed-in Lv 3..5 bot can leap out with Spring
+	if b.bot_dir == Vector2.ZERO and _ai_grid.is_hitbox_in_danger(hb, _global_tick) and b.item_box.find_slot_by_type(26) >= 0:
+		var sp_pct: int = CComponentAddOnAIClass.get_item_use_pct(ai_lv)
+		if sp_pct > 0 and (sp_pct >= 100 or (randi() % 100) < sp_pct):
+			if _try_use_spring_for(b) > 0:
+				_show_ai_say_bubble(b, CComponentAddOnAIClass.get_ai_say_line("use_spring"))
 				return
 
-		# Priority 3: COMBAT BOMBING / BOX CLEARING
-		var near_box := false
-		for d: Vector2i in [Vector2i(0, 1), Vector2i(0, -1), Vector2i(-1, 0), Vector2i(1, 0)]:
-			if get_tile_kind(b.cell.x + d.x, b.cell.y + d.y) == 2:
-				near_box = true
-				break
-
-		var near_enemy := false
-		for pl: CGOBomber in _players:
-			if pl.player_id != b.player_id and pl.alive and not pl.in_bubble:
-				var m_dist := absi(pl.cell.x - b.cell.x) + absi(pl.cell.y - b.cell.y)
-				if m_dist <= 2:
-					near_enemy = true
-					break
-
-		if (near_box or near_enemy) and _can_safely_place_bomb(b, danger_map):
-			_place_bomb(b)
-			var new_danger := get_danger_map()
-			var is_traversable := func(c: Vector2i) -> bool:
-				if c == b.cell:
-					return true
-				return is_tile_walkable(c.x, c.y, b.player_id)
-			var is_goal := func(c: Vector2i) -> bool:
-				return not new_danger.has(c) and is_tile_walkable(c.x, c.y, b.player_id)
-			var esc := _find_safe_path(b.cell, is_goal, is_traversable)
-			if not esc.is_empty():
-				b.bot_target_cell = esc[0]
-				b.bot_dir = _direction_to_cell(b.position, esc[0])
-			_move_player(b, b.bot_dir, delta)
-			return
-
-		# Priority 4: ADVANCE TOWARDS NEAREST ENEMY OR BOX
-		var safe_walk := func(c: Vector2i) -> bool:
-			return not danger_map.has(c) and is_tile_walkable(c.x, c.y, b.player_id)
-
-		var is_target := func(c: Vector2i) -> bool:
-			for d: Vector2i in [Vector2i(0, 1), Vector2i(0, -1), Vector2i(-1, 0), Vector2i(1, 0)]:
-				var neighbor := c + d
-				if get_tile_kind(neighbor.x, neighbor.y) == 2:
-					return true
-			for pl: CGOBomber in _players:
-				if pl.player_id != b.player_id and pl.alive and not pl.in_bubble and pl.cell == c:
-					return true
-			return false
-
-		var advance_path := _find_safe_path(b.cell, is_target, safe_walk)
-		if not advance_path.is_empty():
-			b.bot_target_cell = advance_path[0]
-			b.bot_dir = _direction_to_cell(b.position, advance_path[0])
-		else:
-			var safe_dirs: Array[Vector2] = []
-			for d in [Vector2(0, 1), Vector2(0, -1), Vector2(-1, 0), Vector2(1, 0)]:
-				var tc: Vector2i = b.cell + Vector2i(int(d.x), int(d.y))
-				if not danger_map.has(tc) and is_tile_walkable(tc.x, tc.y, b.player_id):
-					safe_dirs.append(d)
-			if not safe_dirs.is_empty():
-				b.bot_dir = safe_dirs[randi() % safe_dirs.size()]
-				b.bot_target_cell = b.cell + Vector2i(int(b.bot_dir.x), int(b.bot_dir.y))
-			else:
-				b.bot_dir = Vector2.ZERO
-
-		# Bot tank shooting
-		if b.mount != null and b.mount.get("can_shoot", false):
+	# Bot tank / dart shooting (gated by CAIBattleAbility)
+	b.ai_timer -= delta
+	if b.ai_timer <= 0.0:
+		var think_delay_t: int = CComponentAddOnAIClass.get_think_delay_ticks(ai_lv, _global_tick)
+		var agg_pct: int = CComponentAddOnAIClass.get_aggression_pct(ai_lv)
+		var item_pct: int = CComponentAddOnAIClass.get_item_use_pct(ai_lv)
+		b.ai_timer = maxf(TICK_SEC, float(think_delay_t + 1) * TICK_SEC)
+		if b.mount != null and b.mount.get("can_shoot", false) and (agg_pct >= 100 or (randi() % 100) < agg_pct):
 			for target: CGOBomber in _players:
-				if target.player_id != b.player_id and target.alive:
+				if target.player_id != b.player_id and target.team_id != b.team_id and target.alive:
 					var dx: int = int(target.cell.x) - int(b.cell.x)
 					var dy: int = int(target.cell.y) - int(b.cell.y)
 					if (dx == 0 and abs(dy) <= 5 and sign(dy) == (1 if b.dir == 0 else -1 if b.dir == 1 else 0)) or \
 					   (dy == 0 and abs(dx) <= 5 and sign(dx) == (1 if b.dir == 3 else -1 if b.dir == 2 else 0)):
 						b.shoot_tank()
 						break
-
-		# Bot dart shooting
-		if b.dart_count > 0:
+		if b.dart_count > 0 and item_pct > 0 and (item_pct >= 100 or (randi() % 100) < item_pct):
 			for target: CGOBomber in _players:
-				if target.player_id != b.player_id and target.alive:
+				if target.player_id != b.player_id and target.team_id != b.team_id and target.alive:
 					var dx: int = int(target.cell.x) - int(b.cell.x)
 					var dy: int = int(target.cell.y) - int(b.cell.y)
 					if (dx == 0 and abs(dy) <= 6) or (dy == 0 and abs(dx) <= 6):
 						_fire_dart(b)
 						break
 
-	var move_v: Vector2 = b.bot_dir
-	_move_player(b, move_v, delta)
+	_move_player(b, b.bot_dir, delta)
 
 func _update_timer_hud() -> void:
 	if not embedded:
@@ -1601,13 +2442,50 @@ func _update_timer_hud() -> void:
 	var rem_s := secs % 60
 	var digits := [mins / 10, mins % 10, rem_s / 10, rem_s % 10]
 	var ids := ["TimerMinTens", "TimerMinOnes", "TimerSecTens", "TimerSecOnes"]
+	var flash_on: bool = not _match_over and _stage_ctrl.get_remaining_ms() <= CGameStageControllerClass.HURRY_UP_FLASH_MS
+	var timer_tint: Color = Color(1.0, 0.3, 0.3, 1.0) if (flash_on and ((_global_tick / 5) % 2) == 0) else Color.WHITE
 	for i in 4:
 		var node := parent.get_node_or_null(ids[i]) as TextureRect
 		if node:
 			var f := SpriteDB.get_frame("Game/Timer", digits[i])
 			if not f.is_empty():
 				node.texture = f.texture
+			node.modulate = timer_tint
 	_update_item_hud(parent)
+	_update_player_portraits_hud(parent)
+
+func _update_player_portraits_hud(parent: Node) -> void:
+	for i in mini(_players.size(), 8):
+		var pl: CGOBomber = _players[i]
+		if not is_instance_valid(pl):
+			continue
+		var p_name := "HudPortrait%d" % i
+		var tr := parent.get_node_or_null(p_name) as TextureRect
+		if tr == null:
+			tr = TextureRect.new()
+			tr.name = p_name
+			tr.position = Vector2(662, 110 + i * 42)
+			tr.size = Vector2(36, 30)
+			tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			parent.add_child(tr)
+		var tex := SpriteDB.get_character_portrait(pl.char_prefix, not pl.alive)
+		if tex != null:
+			tr.texture = tex
+		_update_portrait_cosmetics_hud(tr, pl)
+		var n_name := "HudNick%d" % i
+		var lbl := parent.get_node_or_null(n_name) as Label
+		if lbl == null:
+			lbl = Label.new()
+			lbl.name = n_name
+			lbl.position = Vector2(710, 114 + i * 42)
+			lbl.size = Vector2(76, 22)
+			lbl.add_theme_font_size_override("font_size", 11)
+			lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			parent.add_child(lbl)
+		lbl.text = pl.player_name
+		lbl.modulate = Color(1, 1, 1, 1) if pl.alive else Color(0.55, 0.55, 0.55, 1)
 
 func _update_item_hud(parent: Node) -> void:
 	if _item_hud_slots.is_empty():
@@ -1701,54 +2579,168 @@ func _update_item_hud(parent: Node) -> void:
 			p_lbl.text = "%d" % cnt
 			p_lbl.visible = p_icon.visible
 
+func _on_monster_stage_cleared(_win_team: int) -> void:
+	open_rpg_entrances()
+	_check_match_status()
+
+func _update_portrait_cosmetics_hud(portrait_rect: TextureRect, pl: CGOBomber) -> void:
+	# CA.exe CGOTAvatar::ComposeFrames (0x5C9741 @ 0x5c996d): AvatarDeco sheet _1, frame 41 (alive) / 43 (dead)
+	var active_slots: Array[String] = pl.cosmetics.get_active_slots() if pl.cosmetics != null else []
+	var frame_idx: int = 41 if pl.alive else 43
+	var sig := "%d|%s|%s" % [frame_idx, ",".join(active_slots), pl.team_color.to_html()]
+	if str(portrait_rect.get_meta("_deco_sig", "")) == sig:
+		return
+	portrait_rect.set_meta("_deco_sig", sig)
+	var slot_idx := 0
+	for s_path: String in active_slots:
+		var df: Dictionary = SpriteDB.get_avatar_deco_frame(s_path, 1, frame_idx)
+		for kind in [["Adj", "adjust_texture", pl.team_color], ["Sta", "static_texture", Color.WHITE]]:
+			var node_name := "Deco%s%d" % [kind[0], slot_idx]
+			var deco_tr := portrait_rect.get_node_or_null(node_name) as TextureRect
+			var deco_tex: Texture2D = df.get(kind[1], null) if not df.is_empty() else null
+			if deco_tex != null:
+				if deco_tr == null:
+					deco_tr = TextureRect.new()
+					deco_tr.name = node_name
+					deco_tr.set_anchors_preset(Control.PRESET_FULL_RECT)
+					deco_tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+					deco_tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+					deco_tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+					portrait_rect.add_child(deco_tr)
+				deco_tr.texture = deco_tex
+				deco_tr.modulate = kind[2]
+				deco_tr.visible = true
+			elif deco_tr != null:
+				deco_tr.visible = false
+		slot_idx += 1
+	for child in portrait_rect.get_children():
+		if child is TextureRect and child.name.begins_with("Deco"):
+			var idx_s: String = child.name.substr(7)
+			if idx_s.is_valid_int() and int(idx_s) >= slot_idx:
+				child.visible = false
+
 func _check_match_status() -> void:
-	if _match_over:
-		return
-	if not embedded:
-		# Ở bản đồ test độc lập, không tự ý kích hoạt kết thúc trận
-		return
-	if _is_test_mode():
-		# Ở chế độ test hoặc test map (DevTest01), không tự động kết thúc trận và thoát game
+	if _match_over or not embedded or (_is_test_mode() and _monster_comp == null):
 		return
 	if is_instance_valid(_start_banner):
 		return
 	if _players.size() > 0 and _players[0].start_ticks > 0:
 		return
 
-	var p1_alive: bool = _players.size() > 0 and bool(_players[0].alive)
-	var p2_alive: bool = _players.size() > 1 and bool(_players[1].alive)
+	var local_team: int = int(_players[0].team_id) if _players.size() > 0 else 0
+	var active_comp: CComponentClass = _monster_comp if _monster_comp != null else get_active_component()
+	var outcome: Dictionary = _stage_ctrl.evaluate_match_end(active_comp, _players, local_team, false)
+	if not bool(outcome.get("ended", false)):
+		return
 
-	if not p1_alive or not p2_alive or _match_seconds_left <= 0.0:
-		_match_over = true
-		var is_win := p1_alive and not p2_alive
-		var is_draw := not p1_alive and not p2_alive
-		var result := "draw" if is_draw else ("win" if is_win else "loss")
-		AuthService.record_match_result(Session.user_id, result)
+	var reason: String = str(outcome.get("reason", ""))
+	if reason == "next_stage" and _monster_comp != null and _monster_comp.has_next_stage():
+		_begin_next_stage_transition(_monster_comp.next_stage_code)
+		return
 
-		for pl: CGOBomber in _players:
-			if pl.alive:
-				pl.cheer()
-			else:
-				if pl.action != "die":
-					pl.action = "die"
-					pl._update_visuals()
+	var result: String = str(outcome.get("result", "draw"))
+	if _monster_comp != null and result == "draw":
+		result = "loss"
+	_finish_match_with_result(result)
 
-		if is_instance_valid(_result_banner):
-			_result_banner.queue_free()
-			_result_banner = null
+func _begin_next_stage_transition(next_code: String) -> void:
+	# Mirrors CA.exe CStageClearComponent::OnStageClear (0x7560FB this[15]==0 -> CGOStageClearGlyph 0x5875BF / CGOStageChangeGlyph 0x586F9B)
+	_match_over = true
+	_pending_next_stage = next_code
+	_stage_change_timer = 0.0
+	if is_instance_valid(_result_banner):
+		_result_banner.queue_free()
+		_result_banner = null
+	AudioManager.play_sfx("Ntc_Win")
+	var banner := Node2D.new()
+	banner.name = "StageClearBanner"
+	banner.z_index = CGameObject.Z_HUD_BASE + 90
+	var cur_code: String = str(_maps[_cur]) if _cur >= 0 and _cur < _maps.size() else initial_map
+	var grp_id: int = _dyn_map_man.get_map_group_id(cur_code) if _dyn_map_man != null else 118
+	var fx_ot_name: String = _dyn_map_man.get_stage_change_effect(grp_id) if _dyn_map_man != null else "Effect/StageChangeMonster"
+	var fx_dir: String = "StageClear/" + fx_ot_name.get_file()
+	var fx_frame := SpriteDB.get_frame(fx_dir, 0)
+	if not fx_frame.is_empty():
+		var sp := Sprite2D.new()
+		sp.centered = false
+		sp.texture = fx_frame.texture
+		# Exact CA.exe sub_586F9B (0x58702B..0x587048): MonBig (249) at (146, 99), others at (79, 119)
+		var base_pos := Vector2(146, 99) if grp_id == 249 else Vector2(79, 119)
+		sp.position = base_pos - fx_frame.offset
+		banner.add_child(sp)
+	var st_idx: int = _monster_comp.stage_index if _monster_comp != null else 0
+	var clear_glyph := CGOGlyphClass.create_stage_clear_glyph(st_idx)
+	clear_glyph.position = Vector2.ZERO
+	banner.add_child(clear_glyph)
+	_result_banner = banner
+	add_child(_result_banner)
 
-		if is_win:
-			AudioManager.play_sfx("Ntc_Win")
-			_result_banner = CGOGlyphClass.create_win_glyph()
-		elif not p1_alive and p2_alive:
-			AudioManager.play_sfx("Ntc_Lose")
-			_result_banner = CGOGlyphClass.create_lose_glyph()
-		else:
-			AudioManager.play_sfx("Ntc_Draw")
-			_result_banner = CGOGlyphClass.create_draw_glyph()
+func _finish_match_with_result(result: String) -> void:
+	_match_over = true
+	AuthService.record_match_result(Session.user_id, result)
 
-		_result_banner.position = Vector2.ZERO
-		add_child(_result_banner)
+	if is_instance_valid(_result_banner):
+		_result_banner.queue_free()
+		_result_banner = null
+
+	if result == "win":
+		AudioManager.play_sfx("Ntc_Win")
+		_result_banner = CGOGlyphClass.create_win_glyph()
+	elif result == "loss":
+		AudioManager.play_sfx("Ntc_Lose")
+		_result_banner = CGOGlyphClass.create_lose_glyph()
+		for mon in _monsters:
+			if is_instance_valid(mon) and mon is CGOBossMonClass:
+				(mon as CGOBossMonClass).play_hurrah()
+	else:
+		AudioManager.play_sfx("Ntc_Draw")
+		_result_banner = CGOGlyphClass.create_draw_glyph()
+	if result != "loss":
+		for mon in _monsters:
+			if is_instance_valid(mon) and mon is CGOBossMonClass:
+				(mon as CGOBossMonClass)._stop_move_loop()
+
+	_result_banner.position = Vector2.ZERO
+	add_child(_result_banner)
+
+	# Exact sub_64DCB7: show AIBattle/Dlg_Result_StalkerTip when Stalker (1) or Santa (2) event triggered
+	var ev_type: int = int(_ai_mid_match_event.get("event_type", 0))
+	if bool(_ai_mid_match_event.get("triggered", false)) and ev_type in [1, 2]:
+		_show_ai_result_stalker_tip(ev_type, result == "win")
+
+func _show_ai_result_stalker_tip(event_type: int, is_win: bool) -> void:
+	var tip_txt: String = CComponentAddOnAIClass.get_event_result_tip(event_type, is_win, _ai_event_cfg_cache)
+	if tip_txt.is_empty():
+		return
+	var f0 := SpriteDB.get_frame("AIBattle/Dlg_Result_StalkerTip", 0)
+	if f0.is_empty():
+		return
+	if is_instance_valid(_ai_result_tip):
+		_ai_result_tip.queue_free()
+	var root_n := Node2D.new()
+	root_n.name = "AIResultStalkerTip"
+	root_n.position = Vector2(470, 175)
+	root_n.z_index = CGameObject.Z_HUD_BASE + 95
+	var sp := Sprite2D.new()
+	sp.centered = false
+	sp.texture = f0.texture
+	sp.position = -f0.offset
+	root_n.add_child(sp)
+	var lbl := Label.new()
+	lbl.text = tip_txt
+	lbl.position = Vector2(14, 22)
+	lbl.size = Vector2(92, 72)
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl.add_theme_font_size_override("font_size", 12)
+	# Exact sub_64DCB7 text color (101, 22, 0) + outline (255, 237, 0)
+	lbl.add_theme_color_override("font_color", Color8(101, 22, 0))
+	lbl.add_theme_color_override("font_outline_color", Color8(255, 237, 0))
+	lbl.add_theme_constant_override("outline_size", 2)
+	root_n.add_child(lbl)
+	add_child(root_n)
+	_ai_result_tip = root_n
 
 # -------------------------------------------------------------------------
 # MAIN PROCESS LOOP
@@ -1763,6 +2755,8 @@ func _process(delta: float) -> void:
 			_global_tick += 1
 			_step_animations()
 			_step_floating_items()
+			_step_scanner_sprites()
+			_step_sensor_overlay()
 			if not _players.is_empty():
 				get_active_component().on_tick(_players)
 
@@ -1795,7 +2789,7 @@ func _process(delta: float) -> void:
 
 				if not hit:
 					for pl: CGOBomber in _players:
-						if pl.player_id != proj.owner_id and pl.alive and pl.get_center().distance_to(proj.pos) < 18.0:
+						if pl.player_id != proj.owner_id and pl.alive and not bool(pl.get_meta("avoid_stalker_invincible", false)) and pl.get_center().distance_to(proj.pos) < 18.0:
 							hit = true
 							if pl.in_bubble:
 								pl.pop_kill()
@@ -1812,7 +2806,7 @@ func _process(delta: float) -> void:
 				_tank_projectiles.remove_at(proj_idx)
 			proj_idx -= 1
 
-		# Darts tick
+		# Darts tick (0x57EC6C: 30px per 30ms tick, zero per-frame alloc)
 		var dart_idx := _darts.size() - 1
 		while dart_idx >= 0:
 			var d = _darts[dart_idx]
@@ -1820,12 +2814,9 @@ func _process(delta: float) -> void:
 				_darts.remove_at(dart_idx)
 				dart_idx -= 1
 				continue
-			var col_targets: Array = []
-			col_targets.append_array(_players)
-			col_targets.append_array(_monsters)
-			if _map_action_bomb != null:
-				col_targets.append_array(_map_action_bomb.get_children())
-			d.check_collision_with_objects(col_targets)
+			d.step_tick()
+			if not d.get("active"):
+				_darts.remove_at(dart_idx)
 			dart_idx -= 1
 
 		# Monsters tick
@@ -1834,6 +2825,8 @@ func _process(delta: float) -> void:
 				return true
 			var k := get_tile_kind(gx, gy)
 			if k == 1 or k == 2:
+				return true
+			if k == 3 and _passable_tiles.has(Vector2i(gx, gy)) and (_passable_tiles[Vector2i(gx, gy)] as CGOTilePassableClass).blocks_movement():
 				return true
 			if _map_action_bomb != null and _map_action_bomb.has_bomb_at(gx, gy):
 				return true
@@ -1845,6 +2838,11 @@ func _process(delta: float) -> void:
 
 		var player_targets: Array = []
 		var mon_targets: Array = []
+		var step_ms: int = int(round(delta * 1000.0))
+		for pl: CGOBomber in _players:
+			pl.step_skill_cooldown(step_ms)
+		_step_skill_vfx()
+		_update_skill_hud()
 		if not _monsters.is_empty():
 			for pl: CGOBomber in _players:
 				player_targets.append({"cell": pl.cell, "pos": pl.position, "alive": pl.alive, "in_bubble": pl.in_bubble})
@@ -1860,23 +2858,45 @@ func _process(delta: float) -> void:
 				mon_idx -= 1
 				continue
 			if m is CGOBossMonClass:
-				var pass_b: bool = m.pass_box
-				var pass_s: bool = m.pass_static
-				var pass_bm: bool = m.pass_bomb
+				# CA.exe CMovable::m_passFlags (0x9518FB / 0x72C0DF): true (1) = BLOCKED, false (0) = PASSABLE
+				var block_b: bool = m.pass_box
+				var block_s: bool = m.pass_static
+				var block_bm: bool = m.pass_bomb
+				var mon_from: Vector2i = m.cell
 				var mon_blocked := func(gx: int, gy: int) -> bool:
 					if gx < 0 or gx >= _cols or gy < 0 or gy >= _rows:
 						return true
+					if _hard_blocked.has(Vector2i(gx, gy)):
+						return true # CA.exe sub_729890: always-solid regardless of passType.static
+					if not m.is_cell_in_movable_area(gx, gy):
+						return true
+					var to_c := Vector2i(gx, gy)
+					# CA.exe sub_778043: check CGOTilePassable exit (sub_5C1027) & entry (sub_5C0EE2) before walls/boxes
+					var d_idx: int = _vec_to_dir_idx(to_c - mon_from)
+					if d_idx >= 0:
+						if not CGOTilePassableClass.can_traverse_step(_passable_tiles.get(mon_from, null), _passable_tiles.get(to_c, null), d_idx, 0):
+							return true
+					elif _passable_tiles.has(to_c) and (_passable_tiles[to_c] as CGOTilePassableClass).blocks_movement():
+						return true
 					var k := get_tile_kind(gx, gy)
-					if k == 1 and not pass_s:
+					if k == 1 and block_s:
 						return true
-					if k == 2 and not pass_b:
+					if k == 2 and block_b:
 						return true
-					if not pass_bm and _map_action_bomb != null and _map_action_bomb.has_bomb_at(gx, gy):
+					if block_bm and _map_action_bomb != null and _map_action_bomb.has_bomb_at(gx, gy):
 						return true
 					return false
 				m.step_script_ai(delta, mon_blocked, player_targets, mon_targets)
-				for pl: CGOBomber in _players:
-					m.check_bomber_collision(pl)
+				if not _match_over:
+					# CA.exe sub_59164B -> sub_58F806 -> sub_729009 -> sub_71C8AD: monster with CollisionAttr.bomb=1 detonates overlapping bombs
+					if m.alive and m.collide_bomb and _map_action_bomb != null:
+						for b_node in _map_action_bomb.get_children():
+							if b_node is CGOBomb and not (b_node as CGOBomb).is_exploded:
+								if m.intersects_bomb_cell((b_node as CGOBomb).cell, (b_node as CGOBomb).owner_id):
+									(b_node as CGOBomb).bomb_state = CGOBomb.State.IDLE
+									(b_node as CGOBomb).explode()
+					for pl: CGOBomber in _players:
+						m.check_bomber_collision(pl, is_blocked)
 			elif m is CGONpcBasicMonClass:
 				if m is CGONpcAttackMonClass:
 					m.scan_for_target(_players, is_blocked)
@@ -1885,10 +2905,18 @@ func _process(delta: float) -> void:
 					m.check_bomber_collision(pl)
 			mon_idx -= 1
 
+		var missile_tile_blocked := func(gx: int, gy: int) -> bool:
+			return get_tile_kind(gx, gy) in [1, 2]
+		var missile_flame_hit := func(c: Vector2i) -> bool:
+			if _map_action_bomb != null:
+				for child in _map_action_bomb.get_children():
+					if child is CGOExplosionClass and child.cell == c:
+						return true
+			return false
 		var mis_idx := _mon_missiles.size() - 1
 		while mis_idx >= 0:
 			var mis = _mon_missiles[mis_idx]
-			if not is_instance_valid(mis) or not mis.step_missile(delta, _players):
+			if not is_instance_valid(mis) or not mis.step_missile(delta, _players, _cur_origin, _cols, _rows, missile_tile_blocked, missile_flame_hit):
 				if is_instance_valid(mis):
 					mis.queue_free()
 				_mon_missiles.remove_at(mis_idx)
@@ -1899,61 +2927,68 @@ func _process(delta: float) -> void:
 		# Match clock only counts down after start banner finishes and until match is over
 		var match_running := (_start_banner == null) and not _match_over and (_players.is_empty() or _players[0].start_ticks <= 0)
 		if match_running:
-			_match_seconds_left = maxf(_match_seconds_left - delta, 0.0)
+			var t_ev: Dictionary = _stage_ctrl.step_timer(int(round(delta * 1000.0)))
+			_match_seconds_left = _stage_ctrl.get_remaining_seconds()
+			if bool(t_ev.get("hurry_up_now", false)):
+				AudioManager.play_sfx("Ntc_HurryUp")
+			var cd_sfx: int = int(t_ev.get("countdown_sfx", 0))
+			if cd_sfx == CGameStageControllerClass.COUNTDOWN_TICK_SFX:
+				AudioManager.play_sfx("Ntc_TimerGo")
+			elif cd_sfx == CGameStageControllerClass.COUNTDOWN_FINAL_SFX:
+				AudioManager.play_sfx("UI_MissionGameOverCount")
+			if bool(_ai_mid_match_event.get("scheduled", false)) and not bool(_ai_mid_match_event.get("triggered", false)):
+				if _stage_ctrl.get_remaining_ms() <= int(_ai_mid_match_event.get("trigger_remaining_ms", 163000)):
+					_ai_mid_match_event["triggered"] = true
+					trigger_ai_mid_match_event(_ai_mid_match_event)
 		_update_timer_hud()
 
-		# Post-match return to room timing (6.5s delay matching original BnB results duration)
+		# Post-match return to room timing (6.5s) or intermediate StageClear next-stage transition (0x7560FB / 0x755898)
 		if embedded and _match_over:
-			_match_over_timer += delta
-			if _match_over_timer >= 6.5:
-				Session.goto("prepare")
-				return
-
-		# Player 1 controls (In 1P: Arrow Keys or WASD; In 2P: Left side: WASD / RDFG)
-		if _players.size() > 0:
-			var p1: CGOBomber = _players[0]
-			var m1 := Vector2.ZERO
-			if Session.is_2p:
-				if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_G):
-					m1.x += 1.0
-				elif Input.is_key_pressed(KEY_A):
-					m1.x -= 1.0
-				elif Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_F) or Input.is_key_pressed(KEY_V):
-					m1.y += 1.0
-				elif Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_R):
-					m1.y -= 1.0
+			if _pending_next_stage != "":
+				_stage_change_timer += delta
+				if _stage_change_timer >= STAGE_CHANGE_DELAY_SEC:
+					var next_code: String = _pending_next_stage
+					_pending_next_stage = ""
+					var next_idx: int = _maps.find(next_code)
+					if next_idx >= 0:
+						_cur = next_idx
+						_show()
+						return
+					Session.goto("prepare")
+					return
 			else:
-				if Input.is_key_pressed(KEY_RIGHT) or Input.is_key_pressed(KEY_D):
-					m1.x += 1.0
-				elif Input.is_key_pressed(KEY_LEFT) or Input.is_key_pressed(KEY_A):
-					m1.x -= 1.0
-				elif Input.is_key_pressed(KEY_DOWN) or Input.is_key_pressed(KEY_S):
-					m1.y += 1.0
-				elif Input.is_key_pressed(KEY_UP) or Input.is_key_pressed(KEY_W):
-					m1.y -= 1.0
-			_move_player(p1, m1, delta)
+				_match_over_timer += delta
+				if _match_over_timer >= 6.5:
+					Session.goto("prepare")
+					return
 
-		# Player 2 controls / Bot (In 2P: Right side: Arrow Keys & Numpad)
-		if _players.size() > 1:
-			var p2: CGOBomber = _players[1]
-			if p2.is_bot:
-				if not _is_test_mode():
-					_update_bot(p2, delta)
-			else:
-				var m2 := Vector2.ZERO
-				if Input.is_key_pressed(KEY_RIGHT) or Input.is_key_pressed(KEY_KP_6):
-					m2.x += 1.0
-				elif Input.is_key_pressed(KEY_LEFT) or Input.is_key_pressed(KEY_KP_4):
-					m2.x -= 1.0
-				elif Input.is_key_pressed(KEY_DOWN) or Input.is_key_pressed(KEY_KP_2):
-					m2.y += 1.0
-				elif Input.is_key_pressed(KEY_UP) or Input.is_key_pressed(KEY_KP_8):
-					m2.y -= 1.0
-				_move_player(p2, m2, delta)
+		# Shared local player movement & bot update via CKeyMapper (0x8DCD96) + CGamePlayMap (0x6E5C77)
+		var local_count: int = 2 if Session.is_2p else 1
+		for lidx in range(local_count):
+			var lp: CGOBomber = _get_local_player(lidx)
+			if lp != null:
+				_move_player(lp, CKeyMapperClass.poll_move_vector(lidx, Session.is_2p), delta)
+		for p in _players:
+			if p != null and p.is_bot and not _is_test_mode():
+				_update_bot(p, delta)
 
 		_check_match_status()
 
 func _step_animations() -> void:
+	_reactive_tick_counter += 1
+	_player_cell_buf.clear()
+	for p in _players:
+		if is_instance_valid(p) and p.alive:
+			_player_cell_buf.append(p.cell)
+			var last_lap: Vector2i = _player_last_lap_cell.get(p.player_id, Vector2i(-1, -1))
+			if p.cell != last_lap:
+				_player_last_lap_cell[p.player_id] = p.cell
+				var sg_here: Variant = _special_ground_tiles.get(p.cell, null)
+				if sg_here is CGOTileSpecialClass.CGOTileLap:
+					var lap_here := sg_here as CGOTileSpecialClass.CGOTileLap
+					broadcast_lap_pass(lap_here.lap_index, p.player_id % 2)
+	if _special_tile_addon.attr_list != null:
+		step_special_tile_addon(_global_tick * 30)
 	var i := _anim_nodes.size() - 1
 	while i >= 0:
 		var entry: Dictionary = _anim_nodes[i]
@@ -1961,7 +2996,27 @@ func _step_animations() -> void:
 			_anim_nodes.remove_at(i)
 			i -= 1
 			continue
-		if entry.get("reactive", false) and entry.state_name == "Default":
+		var entry_tile: Variant = entry.get("tile", null)
+		if entry_tile is CGOTileStaticClass.CGOTileStaticButton:
+			var btn_tile := entry_tile as CGOTileStaticClass.CGOTileStaticButton
+			for p_h in _players:
+				if is_instance_valid(p_h) and p_h.alive:
+					var rel_p: Vector2 = p_h.position - _cur_origin
+					var hsfx: int = btn_tile.update_hover(int(rel_p.x), int(rel_p.y))
+					if hsfx >= 0:
+						AudioManager.play_sfx_id(hsfx)
+		elif entry_tile is CGOTileStaticClass.CGOTileStaticReactive and entry.state_name == "Default":
+			var react_tile := entry_tile as CGOTileStaticClass.CGOTileStaticReactive
+			var prev_st: int = react_tile.state_id
+			var next_st: int = react_tile.update_reactive(_reactive_tick_counter, _player_cell_buf, false)
+			if next_st != prev_st and (next_st == 3 or next_st == 2):
+				var r_st := "User" if (next_st == 3 and _has_state(int(entry.id), "User")) else ("Timer" if (next_st == 2 and _has_state(int(entry.id), "Timer")) else ("Twinkle" if _has_state(int(entry.id), "Twinkle") else ""))
+				if r_st != "":
+					set_cell_state(entry.grid_pos, r_st, false, "Default")
+					i -= 1
+					continue
+				react_tile.state_id = 0
+		elif entry.get("reactive", false) and entry.state_name == "Default":
 			entry.reactive_cd = int(entry.get("reactive_cd", 220)) - 1
 			if entry.reactive_cd <= 0:
 				entry.reactive_cd = 200 + (randi() % 67)
@@ -2003,40 +3058,88 @@ func _step_animations() -> void:
 								if finished_tile is CGOTileFixedBoxClass or finished_tile is CGOTileMoveAbleBoxClass:
 									finished_tile.finish_break()
 								_tiles.erase(gp)
+								clear_tile33_box(gp)
 							set_flame_blocked(gp.x, gp.y, false)
 							(entry.sprite as Sprite2D).queue_free()
 							_cell_objects.erase(gp)
 							_anim_nodes.remove_at(i)
 							if _pending_cell_items.has(gp):
-								var ci = _pending_cell_items[gp]
+								var ci: Dictionary = _pending_cell_items[gp]
 								_pending_cell_items.erase(gp)
-								var chance: int = int(ci.get("chance", 100)) if ci is Dictionary else 100
-								if randi() % 100 < chance:
-									spawn_floating_item(gp, str(ci.get("name", ci)))
-							elif randf() < 0.45:
-								var dropped_item := _roll_drop_item()
-								if dropped_item != "":
-									spawn_floating_item(gp, dropped_item)
+								var scan_sp: Variant = ci.get("scanner_sprite", null)
+								if is_instance_valid(scan_sp):
+									(scan_sp as Node).queue_free()
+								spawn_floating_item(gp, str(ci.get("name", "")), 0, Vector2(-1.0, -1.0), -1, false, int(ci.get("uid", -1)))
 					else:
+						if entry_tile is CGOTileStaticClass.CGOTileStaticReactive:
+							(entry_tile as CGOTileStaticClass.CGOTileStaticReactive).update_reactive(_reactive_tick_counter, _player_cell_buf, true)
+						elif entry_tile is CGOTileStaticClass.CGOTileStaticLucci:
+							(entry_tile as CGOTileStaticClass.CGOTileStaticLucci).on_anim_finished()
+						elif entry_tile is CGOTileStaticClass.CGOTileStaticButton:
+							(entry_tile as CGOTileStaticClass.CGOTileStaticButton).on_anim_finished()
+						elif entry_tile is CGOTileSpecialClass.CGOTileLap:
+							(entry_tile as CGOTileSpecialClass.CGOTileLap).on_anim_finished()
+						elif entry_tile is CGOTileSpecialClass.CGOTileGBB:
+							(entry_tile as CGOTileSpecialClass.CGOTileGBB).on_anim_finished()
 						_set_entry_state(entry, nxt, true, "Default")
 			else:
 				_apply_anim_frame(entry)
 		i -= 1
 
 func _step_floating_items() -> void:
-	for it: Dictionary in _floating_items:
+	var i := _floating_items.size() - 1
+	while i >= 0:
+		var it: Dictionary = _floating_items[i]
+		var go_item: Variant = it.get("go_item", null)
+		if is_instance_valid(go_item):
+			go_item.step_tick()
+			if go_item.is_expired() or not go_item.is_active:
+				_game_item_man.remove_grid_item(it.grid_pos, true)
+				if is_instance_valid(it.sprite):
+					(it.sprite as Sprite2D).queue_free()
+				if is_instance_valid(it.shadow):
+					(it.shadow as Sprite2D).queue_free()
+				_floating_items.remove_at(i)
+				i -= 1
+				continue
 		if not is_instance_valid(it.sprite):
+			i -= 1
 			continue
+		var sp := it.sprite as Sprite2D
+		var it_offset: Vector2 = it.get("offset", Vector2.ZERO)
+		if is_instance_valid(go_item):
+			# CGOItem::Render (0x5B5940): hidden while spawn_delay_ticks > 0
+			if go_item.spawn_delay_ticks > 0:
+				sp.visible = false
+				if is_instance_valid(it.shadow):
+					(it.shadow as Sprite2D).visible = false
+				i -= 1
+				continue
+			if not sp.visible:
+				_sync_box_concealment(it.grid_pos)
+			sp.modulate.a = float(go_item.alpha) / 255.0
+			if go_item.item_state == -1 and go_item.arc_duration_ticks > 0:
+				var target_p := Vector2(float(it.px), float(it.py) + 39.0)
+				var origin_p: Vector2 = target_p if (go_item.start_pos.x < 0.0 or go_item.start_pos.y < 0.0) else go_item.start_pos
+				var arc: Dictionary = go_item.compute_arc_render(go_item.arc_tick, go_item.arc_duration_ticks, origin_p, target_p)
+				var arc_p: Vector2 = arc.pos
+				var sc: float = float(arc.scale_ratio)
+				sp.scale = Vector2(sc, sc)
+				sp.position = Vector2(arc_p.x - it_offset.x * sc, arc_p.y - it_offset.y * sc)
+				i -= 1
+				continue
+			if sp.scale != Vector2.ONE:
+				sp.scale = Vector2.ONE
 		var age := _global_tick - int(it.spawn_tick)
 		var n5 := int((age % 60) / 5)
 		var dy := (9 - n5) if n5 > 5 else (n5 - 3)
-		var it_offset: Vector2 = it.get("offset", Vector2.ZERO)
-		(it.sprite as Sprite2D).position = Vector2(it.px - it_offset.x, it.py + 39 - it_offset.y + dy)
+		sp.position = Vector2(it.px - it_offset.x, it.py + 39 - it_offset.y + dy)
 		var sh_idx := 8 if dy > 0 else 7
 		var sh_f := SpriteDB.get_frame("Shadow/Shadow", sh_idx)
 		if not sh_f.is_empty() and is_instance_valid(it.shadow):
 			(it.shadow as Sprite2D).texture = sh_f.texture
 			(it.shadow as Sprite2D).position = Vector2(it.px - sh_f.offset.x, it.py + 39 - sh_f.offset.y)
+		i -= 1
 
 func _show() -> void:
 	_anim_nodes.clear()
@@ -2052,13 +3155,34 @@ func _show() -> void:
 	_passable_tiles.clear()
 	_game_item_man.clear()
 	_ground_tiles.clear()
+	for sg_obj in _special_ground_tiles.values():
+		if is_instance_valid(sg_obj):
+			sg_obj.free()
+	_special_ground_tiles.clear()
+	for d_obj in _decorator_tiles:
+		if is_instance_valid(d_obj):
+			d_obj.free()
+	_decorator_tiles.clear()
+	_tile33_static.clear()
+	_tile33_box.clear()
+	_reactive_tick_counter = 0
 	_game_item_man.clear()
 	_rail_ground_cells.clear()
 	_player_last_passable_cell.clear()
+	_player_last_lap_cell.clear()
 	_flame_blocked.clear()
+	_hard_blocked.clear()
+	for vfx in _skill_vfx_nodes:
+		var sp_v: Variant = vfx.get("sprite", null)
+		if is_instance_valid(sp_v):
+			(sp_v as Node).queue_free()
+	_skill_vfx_nodes.clear()
 	_floating_items.clear()
-	_cur_map_drops.clear()
 	_pending_cell_items.clear()
+	_sensor_sprites.clear()
+	_bot_ai_players.clear()
+	_ai_grid_sync_tick = -1
+	_ai_grid_bomb_sig = -1
 	for c in get_children():
 		if c != _label and c != _map_action_bomb:
 			c.queue_free()
@@ -2075,7 +3199,6 @@ func _show() -> void:
 		return
 	_cols = int(m.cols)
 	_rows = int(m.rows)
-	_cur_map_drops = m.get("items", m.get("drops", []))
 	var origin := get_map_origin(_cols, _rows)
 	_cur_origin = origin
 	if _map_action_bomb != null:
@@ -2097,7 +3220,7 @@ func _show() -> void:
 				var px := origin.x + x * CELL
 				var py := origin.y + y * CELL
 				s.position = Vector2(px - f.offset.x, py + 39 - f.offset.y)
-				s.z_index = 0 if layer == "ground" else 2 + y
+				s.z_index = CGameObject.Z_GROUND if layer == "ground" else CGameObject.calc_row_z(y, CGameObject.Z_SUB_TILE)
 				add_child(s)
 
 				var is_reactive := _has_state(obj_id, "User") or _has_state(obj_id, "Twinkle")
@@ -2120,46 +3243,81 @@ func _show() -> void:
 				if layer == "ground":
 					var g_name: String = str(_table[obj_id].name) if _table.has(obj_id) else ""
 					var g_info: CTileInfoClass = CTileInfoClass.get_info(g_name)
-					if g_info != null and g_info.is_conveyor:
+					if g_info != null and (g_info.is_conveyor or g_info.is_pin_ground or g_info.is_special_ground):
 						_ground_tiles[Vector2i(x, y)] = g_info
+					var sg_tile: CGOTileGroundClass = CGOTileSpecialClass.create_ground_tile(g_info, g_name)
+					if sg_tile is CGOTileSpecialClass.CGOTileLap or sg_tile is CGOTileSpecialClass.CGOTileGBB or sg_tile is CGOTileSpecialClass.CGOTileEntrance:
+						sg_tile.map_origin = _cur_origin
+						sg_tile.init_tile(g_info, obj_id, x, y)
+						_special_ground_tiles[Vector2i(x, y)] = sg_tile
+						entry["tile"] = sg_tile
+					else:
+						sg_tile.free()
 					if g_name.find("Rail") != -1:
 						_rail_ground_cells[Vector2i(x, y)] = true
 				elif layer == "object":
 					var gp_obj := Vector2i(x, y)
-					var tile_obj: CGOTileClass = _create_tile_object(obj_id, gp_obj)
-					entry["tile"] = tile_obj
-					if tile_obj is CGOTilePassableClass:
-						entry["is_passable"] = true
-						_passable_tiles[gp_obj] = tile_obj
-						_passable_objects[gp_obj] = entry
-						if tile_obj.tile_info != null and tile_obj.tile_info.draw_under_player:
-							s.z_index = 0 # Draw over ground (later sibling at z=0) & strictly under explosions(1)/items/bombs/players (sub_71F938, b[20] != 0)
-						if tile_obj.blocks_flame():
-							set_flame_blocked(x, y, true)
+					var obj_name_s: String = str(_table[obj_id].name) if _table.has(obj_id) else ""
+					var obj_info_s: CTileInfoClass = CTileInfoClass.get_info(obj_name_s)
+					if obj_info_s != null and obj_info_s.tile_type == 4:
+						var deco := CGOTileSpecialClass.CGOTileDecorator.new()
+						deco.map_origin = _cur_origin
+						deco.init_decorator(obj_name_s, x, y)
+						_decorator_tiles.append(deco)
+						entry["tile"] = deco
 					else:
-						_tiles[gp_obj] = tile_obj
-						set_flame_blocked(x, y, tile_obj.blocks_flame())
-						_cell_objects[gp_obj] = entry
+						var tile_obj: CGOTileClass = _create_tile_object(obj_id, gp_obj)
+						entry["tile"] = tile_obj
+						if not obj_name_s.is_empty():
+							set_tile33(gp_obj, obj_name_s)
+						if tile_obj is CGOTilePassableClass:
+							entry["is_passable"] = true
+							_passable_tiles[gp_obj] = tile_obj
+							_passable_objects[gp_obj] = entry
+							if tile_obj.tile_info != null and tile_obj.tile_info.draw_under_player:
+								s.z_index = CGameObject.Z_PASSABLE_UNDER # Draw over ground (0) & strictly under shadows(2)/objects (sub_71F938, b[20] != 0)
+							if tile_obj.blocks_flame():
+								set_flame_blocked(x, y, true)
+						else:
+							_tiles[gp_obj] = tile_obj
+							set_flame_blocked(x, y, tile_obj.blocks_flame())
+							_cell_objects[gp_obj] = entry
+							if tile_obj.tile_info != null and tile_obj.tile_info.tile_type == 1 and (tile_obj.tile_info.width > 1 or tile_obj.tile_info.height > 1):
+								# CA.exe sub_7295D8 (0x735e05..0x735e29): mark extra footprint cells of multi-tile static objects as always-blocked (sub_729890)
+								for dx_f in range(tile_obj.tile_info.width):
+									for dy_f in range(tile_obj.tile_info.height):
+										if dx_f == 0 and dy_f == 0:
+											continue
+										var fx: int = x + dx_f
+										var fy: int = y - dy_f
+										if fx >= 0 and fx < _cols and fy >= 0 and fy < _rows:
+											_hard_blocked[Vector2i(fx, fy)] = true
 				if (st.frames as Array).size() > 1 or is_reactive:
 					_anim_nodes.append(entry)
 
 	_spawn_players(m)
-	# Items inside destructible blocks are hidden until the block is destroyed.
-	# Items on open tiles spawn immediately.
-	for ci in m.get("cell_items", []):
-		if ci is Dictionary and ci.get("name") != null:
-			var gp := Vector2i(int(ci.x), int(ci.y))
-			if _cell_objects.has(gp):
-				_pending_cell_items[gp] = ci
-			else:
-				spawn_floating_item(gp, str(ci.name))
+	# Pre-allocate map items via CA.exe CItemMan::InitMatch (0x89D56E -> 0x8C20A1) & CPlayMap::ApplyInitialItems (0x729F44)
+	var breakable_cells: Array[Vector2i] = []
+	for y in _rows:
+		for x in _cols:
+			var gp_b := Vector2i(x, y)
+			var t_b: Variant = _tiles.get(gp_b, null)
+			if (t_b is CGOTileFixedBoxClass or t_b is CGOTileMoveAbleBoxClass) and not t_b.is_indestructible():
+				breakable_cells.append(gp_b)
+	var ch_type: int = int(Session.get_lobby_flow().get_channel(Session.selected_channel_id).get("channel_type", 0))
+	if ch_type == 0 and game_mode_id == CComponentClass.MODE_RPG:
+		ch_type = CGameItemManClass.CHANNEL_TYPE_RPG
+	var alloc: Dictionary = _game_item_man.allocate_initial_map_items(m, breakable_cells, ch_type, mname, _players.size())
+	_pending_cell_items = alloc.box_items
+	for oi: Dictionary in alloc.open_items:
+		spawn_floating_item(oi.cell, str(oi.name), 0, Vector2(-1.0, -1.0), -1, true, int(oi.uid))
 	if not embedded and show_spawns:
 		for sp: Array in m.spawns:
 			var r := ColorRect.new()
 			r.color = Color(1, 0, 0, 0.25)
 			r.position = origin + Vector2(sp[0], sp[1]) * CELL
 			r.size = Vector2(CELL, CELL)
-			r.z_index = 50
+			r.z_index = CGameObject.Z_HUD_BASE + 40
 			add_child(r)
 
 func _unhandled_input(ev: InputEvent) -> void:
@@ -2182,31 +3340,366 @@ func _try_place_specific_ground_trap(p: CGOBomber, trap_type: int) -> bool:
 		p, trap_type, _cols, _rows, get_tile_kind(p.cell.x, p.cell.y),
 		_ground_tiles.get(p.cell, null), _cur_origin, self, get_cell_anchor(p.cell.x, p.cell.y), SpriteDB
 	)
-	if placed and trap_type == CGOTileGroundClass.TRAP_BANANA:
-		AudioManager.play_sfx("Itm_PutBanana")
+	if placed:
+		match trap_type:
+			CGOTileGroundClass.TRAP_BANANA: AudioManager.play_sfx("Itm_PutBanana")
+			CGOTileGroundClass.TRAP_BOND: AudioManager.play_sfx("Itm_PutBond")
+			_: AudioManager.play_sfx("Itm_PutTrap")
 	return placed
 
 func _try_place_player_ground_trap(p: CGOBomber) -> bool:
 	return _try_place_specific_ground_trap(p, p.peek_ground_trap())
 
+func _place_remote_bomb(p: CGOBomber) -> bool:
+	if not p.alive or p.in_bubble or _match_over or _map_action_bomb == null:
+		return false
+	var place_cell := p.get_bomb_placement_cell()
+	if place_cell.x < 0 or place_cell.x >= _cols or place_cell.y < 0 or place_cell.y >= _rows:
+		return false
+	if get_tile_kind(place_cell.x, place_cell.y) in [1, 2] or _map_action_bomb.has_bomb_at(place_cell.x, place_cell.y):
+		return false
+	if not p.consume_remote_bomb():
+		return false
+	var b: Node2D = _map_action_bomb.place_bomb(place_cell.x, place_cell.y, p.get_effective_bomb_power(), p.player_id, "Bomb/RemoteBomb", true)
+	if b != null:
+		p.active_bombs += 1
+		b.exploded.connect(func(_b: Node2D) -> void:
+			p.active_bombs = maxi(p.active_bombs - 1, 0)
+		)
+		return true
+	return false
+
+func _place_hollow_bomb(p: CGOBomber) -> bool:
+	if not p.alive or p.in_bubble or _match_over or _map_action_bomb == null:
+		return false
+	if p.active_bombs >= p.get_effective_bomb_capacity():
+		return false
+	var place_cell := p.get_bomb_placement_cell()
+	if place_cell.x < 0 or place_cell.x >= _cols or place_cell.y < 0 or place_cell.y >= _rows:
+		return false
+	if get_tile_kind(place_cell.x, place_cell.y) in [1, 2] or _map_action_bomb.has_bomb_at(place_cell.x, place_cell.y):
+		return false
+	if not p.consume_hollow_bomb():
+		return false
+	p.hollow_ticks = maxi(p.hollow_ticks, 244)
+	var b: Node2D = _map_action_bomb.place_bomb(place_cell.x, place_cell.y, p.get_effective_bomb_power(), p.player_id, p.bomb_skin)
+	if b != null:
+		b.modulate.a = 0.35 # Stealth/HollowBomb translucent visual (0x594D3B)
+		p.active_bombs += 1
+		b.exploded.connect(func(_b: Node2D) -> void:
+			p.active_bombs = maxi(p.active_bombs - 1, 0)
+		)
+		return true
+	return false
+
+func _reveal_scanner_hidden_items() -> void:
+	# Item/ItemScanner (0x59A316): reveal translucent preview of hidden items inside breakable boxes
+	for gp_v in _pending_cell_items.keys():
+		var gp: Vector2i = gp_v
+		var entry: Dictionary = _pending_cell_items[gp]
+		if entry.get("scanner_sprite", null) != null:
+			continue
+		var code: String = str(entry.get("name", entry.get("item", entry.get("code", ""))))
+		var sp_path: String = _item_sprites.get(code, code)
+		var f: Dictionary = SpriteDB.get_frame(sp_path, 0)
+		if f.is_empty():
+			continue
+		var sp := Sprite2D.new()
+		sp.centered = false
+		sp.texture = f.texture
+		sp.position = _cur_origin + Vector2(gp.x * CELL - f.offset.x, gp.y * CELL + 39 - f.offset.y)
+		sp.modulate = Color(1.0, 1.0, 1.0, 0.55)
+		sp.z_index = CGameObject.Z_HUD_BASE + gp.y
+		add_child(sp)
+		entry["scanner_sprite"] = sp
+
+func _step_scanner_sprites() -> void:
+	# CA.exe sub_5971BE / sub_599847: 144 solid ticks -> 100 blink ticks -> auto-clear at 244 ticks
+	var max_ticks: int = 0
+	var max_solid: int = 0
+	for pl in _players:
+		if is_instance_valid(pl):
+			max_ticks = maxi(max_ticks, int(pl.scanner_ticks))
+			max_solid = maxi(max_solid, int(pl.scanner_solid_ticks))
+	for gp_v in _pending_cell_items.keys():
+		var entry: Variant = _pending_cell_items[gp_v]
+		if not (entry is Dictionary):
+			continue
+		var sp: Variant = entry.get("scanner_sprite", null)
+		if sp == null:
+			continue
+		if max_ticks <= 0 or not is_instance_valid(sp):
+			if is_instance_valid(sp):
+				(sp as Node).queue_free()
+			entry.erase("scanner_sprite")
+		else:
+			(sp as Sprite2D).visible = true if max_solid > 0 else (((_global_tick / 3) % 2) == 0)
+
+func _step_sensor_overlay() -> void:
+	# CA.exe sub_59C5F7 / sub_734345: draw Game/Sensor on all cells reachable by active bombs while sensor_ticks > 0
+	var max_sensor: int = 0
+	for pl in _players:
+		if is_instance_valid(pl):
+			max_sensor = maxi(max_sensor, int(pl.sensor_ticks))
+	var danger_cells: Dictionary = {}
+	if max_sensor > 0 and _map_action_bomb != null:
+		const DIRS: Array[Vector2i] = [Vector2i(-1, 0), Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1)]
+		for b in _map_action_bomb._active_bombs.values():
+			if not is_instance_valid(b) or bool(b.is_exploded):
+				continue
+			var center: Vector2i = b.cell
+			var pwr: int = int(b.power)
+			danger_cells[center] = true
+			for d in DIRS:
+				for step in range(1, pwr + 1):
+					var c: Vector2i = center + d * step
+					if c.x < 0 or c.x >= _cols or c.y < 0 or c.y >= _rows:
+						break
+					var tk: int = get_tile_kind(c.x, c.y)
+					if tk == 1:
+						break
+					danger_cells[c] = true
+					if tk == 2:
+						break
+	for gp_v in _sensor_sprites.keys().duplicate():
+		if not danger_cells.has(gp_v):
+			var old_sp: Variant = _sensor_sprites[gp_v]
+			if is_instance_valid(old_sp):
+				(old_sp as Node).queue_free()
+			_sensor_sprites.erase(gp_v)
+	if danger_cells.is_empty():
+		return
+	var sensor_frame: int = (_global_tick / 3) % 4
+	var f: Dictionary = SpriteDB.get_frame("Game/Sensor", sensor_frame)
+	if f.is_empty():
+		f = SpriteDB.get_frame("Game/Sensor", 0)
+	if f.is_empty():
+		return
+	var blink_vis: bool = true if max_sensor > 166 else (((_global_tick / 3) % 2) == 0)
+	for gp_v in danger_cells.keys():
+		var gp: Vector2i = gp_v
+		if not _sensor_sprites.has(gp):
+			var sp := Sprite2D.new()
+			sp.centered = false
+			sp.modulate = Color(1.0, 1.0, 1.0, 0.7)
+			sp.z_index = CGameObject.Z_SHADOW + 1
+			add_child(sp)
+			_sensor_sprites[gp] = sp
+		var s: Sprite2D = _sensor_sprites[gp]
+		if is_instance_valid(s):
+			s.texture = f.texture
+			s.position = _cur_origin + Vector2(gp.x * CELL - f.offset.x, gp.y * CELL + 39 - f.offset.y)
+			s.visible = blink_vis
+
 func _trigger_player_quick_action(p: CGOBomber) -> void:
-	if not p.alive or p.start_ticks > 0:
+	if not p.alive or p.start_ticks > 0 or _match_over:
 		return
 	if p.in_bubble:
 		if p.needle_count > 0:
 			p.use_needle()
 		elif p.oxygen_count > 0:
 			p.try_use_oxygen()
-	elif p.m_fAbTank:
+		return
+	if p.m_fAbTank:
 		_place_bomb(p)
-	elif p.go_ship != null and p.go_ship.is_kart():
+		return
+	# Detonate any active RemoteBomb owned by this player first (0x59A895)
+	if _map_action_bomb != null and _map_action_bomb.detonate_owner_remote_bomb(p.player_id):
+		return
+	# Dispatch ONLY the active slot from CGOItemBox (CA.exe sub_59F5C6 -> sub_89BDEA): NEVER fall through to other items!
+	var active_idx: int = p.item_box.get_active_slot()
+	if active_idx >= 0:
+		var slot: Dictionary = p.item_box.get_slot(active_idx)
+		var itype: int = int(slot.get("item_type", 0))
+		match itype:
+			11:
+				_try_place_specific_ground_trap(p, int(slot.get("param", 0)))
+			12:
+				p.try_use_mount_upgrade()
+			13:
+				p.try_use_motor()
+			21:
+				_fire_dart(p)
+			22:
+				p.try_use_oxygen()
+			23, 46:
+				p.use_needle()
+			24:
+				if p.try_use_scanner():
+					_reveal_scanner_hidden_items()
+			25:
+				p.try_use_potion()
+			26:
+				_try_use_spring_for(p)
+			27:
+				p.try_use_drill(func(gp: Vector2i) -> bool: return get_tile_kind(gp.x, gp.y) == 2, func(gp: Vector2i) -> void: break_box(gp), _cols, _rows)
+			28:
+				_place_remote_bomb(p)
+			29, 53, 54:
+				p.try_use_shield()
+			30:
+				p.try_use_sensor()
+			31:
+				p.try_use_nitro()
+			32:
+				p.try_use_fuel()
+			33:
+				_place_hollow_bomb(p)
+			34:
+				p.try_use_cookie_roller()
+			41:
+				if p.has_method("use_fake_hedgehog") and bool(p.call("use_fake_hedgehog")):
+					p.item_box.consume_slot(active_idx)
+			42:
+				if p.has_method("use_super_hedgehog") and bool(p.call("use_super_hedgehog")):
+					p.item_box.consume_slot(active_idx)
+			45:
+				p.try_use_couple_needle(_players)
+			48:
+				p.try_use_ginseng()
+			51:
+				p.try_use_team_shield(_players)
+		return
+	# Only when CGOItemBox has NO active item slot: allow Kart boost or active SkillTable skill fallback
+	if p.go_ship != null and p.go_ship.is_kart():
 		p.trigger_kart_boost()
-	elif p.dart_count > 0:
-		_fire_dart(p)
-	elif _try_place_player_ground_trap(p):
-		pass
-	elif _map_action_bomb != null and _map_action_bomb.detonate_owner_bomb(p.player_id):
-		pass
+		return
+	if _skill_table != null:
+		_try_cast_player_skill(p)
+
+func _try_cast_player_skill(p: CGOBomber) -> bool:
+	if _skill_table == null or _map_action_bomb == null:
+		return false
+	var res: Dictionary = p.try_cast_skill(_skill_table)
+	if not bool(res.get("ok", false)):
+		return false
+	var stype: int = int(res.get("skill_type", -1))
+	var slen: int = maxi(1, int(res.get("len", 3)))
+	var spow: int = maxi(1, int(res.get("power", slen)))
+	var sdist: int = maxi(1, int(res.get("distance", 3)))
+	var dir_vecs := [Vector2i(0, 1), Vector2i(0, -1), Vector2i(-1, 0), Vector2i(1, 0)] # 0=D,1=U,2=L,3=R
+	var dv: Vector2i = dir_vecs[clampi(p.dir, 0, 3)]
+	var targets: Array[Vector2i] = []
+	match stype:
+		0: # DirectBomb: line ahead
+			for step_i in range(1, slen + 1):
+				var tc := p.cell + dv * step_i
+				if tc.x < 0 or tc.x >= _cols or tc.y < 0 or tc.y >= _rows or get_tile_kind(tc.x, tc.y) == 1:
+					break
+				targets.append(tc)
+		1: # CrossBomb: 4-way cross around player
+			targets.append(p.cell)
+			for d_v in dir_vecs:
+				for step_i in range(1, slen + 1):
+					var tc: Vector2i = p.cell + d_v * step_i
+					if tc.x < 0 or tc.x >= _cols or tc.y < 0 or tc.y >= _rows or get_tile_kind(tc.x, tc.y) == 1:
+						break
+					targets.append(tc)
+		2: # RectNuclearBomb: high-power blast at player cell
+			targets.append(p.cell)
+		10, 11: # BigSnowBall / ThrowNuclearBomb: thrown target ahead by distance
+			var land := p.cell + dv * sdist
+			land.x = clampi(land.x, 0, _cols - 1)
+			land.y = clampi(land.y, 0, _rows - 1)
+			targets.append(land)
+		_:
+			targets.append(p.cell)
+	var b_pow: int = spow if stype == 2 else slen
+	for tc in targets:
+		_spawn_skill_vfx(stype, tc)
+		var b: Node2D = _map_action_bomb.place_bomb(tc.x, tc.y, b_pow, p.player_id, p.bomb_skin)
+		if b != null and b.has_method("explode"):
+			b.call("explode")
+	return not targets.is_empty()
+
+static func _resolve_skill_vfx_path(stype: int) -> String:
+	match stype:
+		0: return "RPG/RPG_SkillEffect_DirBomb"
+		1: return "RPG/RPG_SkillEffect_CrossBomb"
+		2: return "RPG/RPG_SkillEffect_RectNuclear"
+		10: return "Effect/SnowDust"
+		11: return "MonsterSeason2/Effect_Skill_ThrowNuclear"
+		_: return "RPG/RPG_SkillEffect_DirBomb"
+
+func _spawn_skill_vfx(stype: int, cell_pos: Vector2i) -> void:
+	var spr_path := _resolve_skill_vfx_path(stype)
+	var f0: Dictionary = SpriteDB.get_frame(spr_path, 0)
+	if f0.is_empty() or f0.get("texture") == null:
+		return
+	var sp := Sprite2D.new()
+	sp.centered = false
+	sp.texture = f0.texture
+	sp.position = _cur_origin + Vector2(cell_pos.x * CELL - f0.offset.x, cell_pos.y * CELL + 39 - f0.offset.y)
+	sp.z_index = CGameObject.Z_HUD_BASE + 50 + cell_pos.y
+	add_child(sp)
+	_skill_vfx_nodes.append({"sprite": sp, "path": spr_path, "cell": cell_pos, "frame": 0, "tick": 0})
+
+func _step_skill_vfx() -> void:
+	var idx := _skill_vfx_nodes.size() - 1
+	while idx >= 0:
+		var v: Dictionary = _skill_vfx_nodes[idx]
+		var sp: Variant = v.get("sprite", null)
+		if not is_instance_valid(sp):
+			_skill_vfx_nodes.remove_at(idx)
+			idx -= 1
+			continue
+		v["tick"] = int(v["tick"]) + 1
+		if int(v["tick"]) >= 2:
+			v["tick"] = 0
+			var nf: int = int(v["frame"]) + 1
+			var f: Dictionary = SpriteDB.get_frame(String(v["path"]), nf)
+			if f.is_empty() or f.get("texture") == null:
+				(sp as Node).queue_free()
+				_skill_vfx_nodes.remove_at(idx)
+			else:
+				v["frame"] = nf
+				var c: Vector2i = v["cell"]
+				(sp as Sprite2D).texture = f.texture
+				(sp as Sprite2D).position = _cur_origin + Vector2(c.x * CELL - f.offset.x, c.y * CELL + 39 - f.offset.y)
+		idx -= 1
+
+func _update_skill_hud() -> void:
+	if _skill_table == null or _skill_table.skills.is_empty():
+		if is_instance_valid(_skill_hud_root):
+			_skill_hud_root.visible = false
+		return
+	var p := _get_local_player(0)
+	if p == null:
+		return
+	if not is_instance_valid(_skill_hud_root):
+		_skill_hud_root = Control.new()
+		_skill_hud_root.position = Vector2(652, 448)
+		_skill_hud_root.size = Vector2(134, 40)
+		_skill_hud_root.z_index = CGameObject.Z_HUD_BASE + 120
+		var bg := ColorRect.new()
+		bg.color = Color(0.06, 0.1, 0.18, 0.85)
+		bg.size = Vector2(134, 40)
+		_skill_hud_root.add_child(bg)
+		_skill_hud_bar = ColorRect.new()
+		_skill_hud_bar.color = Color(0.25, 0.78, 0.95, 0.9)
+		_skill_hud_bar.position = Vector2(4, 30)
+		_skill_hud_bar.size = Vector2(126, 6)
+		_skill_hud_root.add_child(_skill_hud_bar)
+		_skill_hud_lbl = Label.new()
+		_skill_hud_lbl.position = Vector2(6, 4)
+		_skill_hud_lbl.size = Vector2(122, 24)
+		var fnt: Font = load("res://fonts/cxuni_outline.fnt")
+		if fnt != null:
+			_skill_hud_lbl.add_theme_font_override("font", fnt)
+		_skill_hud_lbl.add_theme_font_size_override("font_size", 12)
+		_skill_hud_root.add_child(_skill_hud_lbl)
+		add_child(_skill_hud_root)
+	_skill_hud_root.visible = true
+	var stype: int = p.active_skill_type if p.active_skill_type >= 0 and _skill_table.skills.has(p.active_skill_type) else int(_skill_table.skills.keys()[0])
+	var sname: String = String(_skill_table.skills[stype].get("name", "Skill"))
+	if p.skill_cooldown_ms > 0:
+		_skill_hud_lbl.text = "%s\nCD %.1fs" % [sname, float(p.skill_cooldown_ms) / 1000.0]
+		_skill_hud_bar.color = Color(0.95, 0.55, 0.15, 0.9)
+		_skill_hud_bar.size.x = clampf(126.0 * (1.0 - float(p.skill_cooldown_ms) / 8000.0), 4.0, 126.0)
+	else:
+		_skill_hud_lbl.text = "%s\nREADY" % sname
+		_skill_hud_bar.color = Color(0.25, 0.85, 0.45, 0.95)
+		_skill_hud_bar.size.x = 126.0
 
 func _use_player_inventory_slot(p: CGOBomber, slot: int) -> void:
 	if not p.alive or p.start_ticks > 0:
@@ -2225,82 +3718,117 @@ func _use_player_inventory_slot(p: CGOBomber, slot: int) -> void:
 		5:
 			_try_place_specific_ground_trap(p, CGOTileGroundClass.TRAP_MINE)
 
+func _get_local_player(local_idx: int) -> CGOBomber:
+	# Port of CGamePlayMap::GetLocalBomber (0x6E5C77)
+	for p in _players:
+		if p != null and p.local_player_index == local_idx:
+			return p
+	if local_idx >= 0 and local_idx < _players.size() and _players[local_idx] != null and not _players[local_idx].is_bot:
+		return _players[local_idx]
+	return null
+
+func _cycle_player_item_box(p: CGOBomber) -> void:
+	# Action 6 (0x5B8997): cycle active selection through non-empty CGOItemBox slots
+	if p == null or p.item_box == null:
+		return
+	var cur: int = p.item_box.get_active_slot()
+	for offset in range(1, 25):
+		var idx: int = (cur + offset) % 24
+		var sl: Dictionary = p.item_box.get_slot(idx)
+		if int(sl.get("count", 0)) > 0:
+			p.item_box.select_manual_slot(idx)
+			return
+
 func _unhandled_key_input(ev: InputEvent) -> void:
-	if not ev.is_pressed():
+	if not (ev is InputEventKey):
 		return
-	var key := (ev as InputEventKey).keycode
+	var kev := ev as InputEventKey
+	var key := kev.keycode
 
-	if _match_over and (key == KEY_ESCAPE or key == KEY_ENTER):
+	# Track Left/Right Alt held state for CConfig::IsItemSelectorKeyHeld (0x8DDF4B)
+	if key == KEY_ALT:
+		if kev.location == KEY_LOCATION_LEFT:
+			_held_left_alt = kev.pressed
+		elif kev.location == KEY_LOCATION_RIGHT:
+			_held_right_alt = kev.pressed
+		else:
+			_held_left_alt = kev.pressed
+			_held_right_alt = kev.pressed
+
+	if not kev.pressed:
+		return
+
+	if _match_over:
+		if key == KEY_ESCAPE or key == KEY_ENTER:
+			get_viewport().set_input_as_handled()
+			Session.goto("prepare" if embedded else "lobby")
+		return # Lock all player gameplay input once match ends (0x709969 @ 0x7099c8)
+
+	# Global function keys from CGameStage::OnWindowMessage (0x7120F6)
+	if key == KEY_F2:
 		get_viewport().set_input_as_handled()
-		Session.goto("prepare" if embedded else "lobby")
+		Session.show_player_names = not Session.show_player_names
+		return
+	elif key == KEY_F3:
+		get_viewport().set_input_as_handled()
+		Session.show_self_indicator = not Session.show_self_indicator
+		return
+	elif key == KEY_F6:
+		get_viewport().set_input_as_handled()
+		Session.show_chat_balloon = not Session.show_chat_balloon
 		return
 
-	# 1P Mode / Player 1 actions (Space: đặt bom | Ctrl/E: item nhanh/kích nổ | 1..6: túi đồ)
-	if _players.size() > 0:
-		var p1: CGOBomber = _players[0]
-		# Place Bomb: Spacebar (or Shift in 2P)
-		if key == KEY_SPACE or (Session.is_2p and key == KEY_SHIFT):
-			get_viewport().set_input_as_handled()
-			if p1.start_ticks <= 0:
-				_place_bomb(p1)
-		# Quick Item / Detonate / Needle / Dart / Tank: Ctrl or E
-		elif key == KEY_CTRL or key == KEY_E:
-			get_viewport().set_input_as_handled()
-			if p1.start_ticks <= 0:
-				_trigger_player_quick_action(p1)
-		# Inventory Item slots 1..6: Number keys 1..6
-		elif key >= KEY_1 and key <= KEY_6:
-			get_viewport().set_input_as_handled()
-			if p1.start_ticks <= 0:
-				_use_player_inventory_slot(p1, key - KEY_1)
+	# Unified 1P / 2P key mapping & dispatch (0x8DCD96 -> 0x8DD392 -> 0x708CC8 -> 0x6E5E05)
+	var mapped: Dictionary = _key_mapper.map_input_event(kev, Session.is_2p, _reactive_tick_counter, true, false)
+	if not mapped.is_empty():
+		var pidx: int = int(mapped["player_idx"])
+		var act: int = int(mapped["action"])
+		var target: CGOBomber = _get_local_player(pidx)
+		if target != null and target.start_ticks <= 0:
+			match act:
+				CKeyMapperClass.ACTION_PLACE_BOMB:
+					get_viewport().set_input_as_handled()
+					_place_bomb(target)
+					return
+				CKeyMapperClass.ACTION_USE_ITEM:
+					get_viewport().set_input_as_handled()
+					_trigger_player_quick_action(target)
+					return
+				CKeyMapperClass.ACTION_ITEM_SELECTOR:
+					get_viewport().set_input_as_handled()
+					_cycle_player_item_box(target)
+					return
+				CKeyMapperClass.ACTION_SLOT_1, CKeyMapperClass.ACTION_SLOT_2, CKeyMapperClass.ACTION_SLOT_3, CKeyMapperClass.ACTION_SLOT_4, CKeyMapperClass.ACTION_SLOT_5, CKeyMapperClass.ACTION_SLOT_6:
+					var sel_held: bool = CKeyMapperClass.is_item_selector_held(
+						pidx,
+						Session.is_2p,
+						_held_left_alt,
+						_held_right_alt,
+						Input.is_physical_key_pressed(KEY_Z),
+						Input.is_physical_key_pressed(KEY_SLASH),
+						true
+					)
+					if not sel_held:
+						get_viewport().set_input_as_handled()
+						_use_player_inventory_slot(target, act - CKeyMapperClass.ACTION_SLOT_1)
+						return
 
-	# 2P Mode / Player 2 actions (Right side controls from CA.exe sub_59E0B4)
-	if Session.is_2p and _players.size() > 1:
-		var p2: CGOBomber = _players[1]
-		# Place Bomb: Right Shift, Numpad 0, Enter, Slash
-		if key == KEY_SHIFT or key == KEY_KP_0 or key == KEY_ENTER or key == KEY_KP_ENTER or key == KEY_SLASH:
-			get_viewport().set_input_as_handled()
-			if p2.start_ticks <= 0:
-				_place_bomb(p2)
-		# Quick Item / Detonate / Needle / Dart / Tank: Right Ctrl, Numpad Period, End, Delete, Q, C
-		elif key == KEY_CTRL or key == KEY_KP_PERIOD or key == KEY_END or key == KEY_DELETE or key == KEY_Q or key == KEY_C:
-			get_viewport().set_input_as_handled()
-			if p2.start_ticks <= 0:
-				_trigger_player_quick_action(p2)
-		# Inventory Item slots 1..6: Navigation cluster & Numpad 1..6
-		elif key == KEY_INSERT or key == KEY_KP_1:
-			get_viewport().set_input_as_handled()
-			if p2.start_ticks <= 0:
-				_use_player_inventory_slot(p2, 0)
-		elif key == KEY_HOME or key == KEY_KP_2:
-			get_viewport().set_input_as_handled()
-			if p2.start_ticks <= 0:
-				_use_player_inventory_slot(p2, 1)
-		elif key == KEY_PAGEUP or key == KEY_KP_3:
-			get_viewport().set_input_as_handled()
-			if p2.start_ticks <= 0:
-				_use_player_inventory_slot(p2, 2)
-		elif key == KEY_DELETE or key == KEY_KP_4:
-			get_viewport().set_input_as_handled()
-			if p2.start_ticks <= 0:
-				_use_player_inventory_slot(p2, 3)
-		elif key == KEY_END or key == KEY_KP_5:
-			get_viewport().set_input_as_handled()
-			if p2.start_ticks <= 0:
-				_use_player_inventory_slot(p2, 4)
-		elif key == KEY_PAGEDOWN or key == KEY_KP_6:
-			get_viewport().set_input_as_handled()
-			if p2.start_ticks <= 0:
-				_use_player_inventory_slot(p2, 5)
-
-	# Standalone Map Viewer mode keys: đổi map bằng [ ] hoặc PgUp/PgDn, không xung đột mũi tên di chuyển
+	# Standalone Map Viewer mode keys: đổi map bằng [ ] (hoặc PgUp/PgDn khi không ở 2P)
 	if not embedded:
 		match key:
-			KEY_BRACKETRIGHT, KEY_PAGEDOWN:
+			KEY_BRACKETRIGHT:
 				_cur = (_cur + 1) % _maps.size()
 				_show()
-			KEY_BRACKETLEFT, KEY_PAGEUP:
+			KEY_BRACKETLEFT:
 				_cur = (_cur - 1 + _maps.size()) % _maps.size()
 				_show()
+			KEY_PAGEDOWN:
+				if not Session.is_2p:
+					_cur = (_cur + 1) % _maps.size()
+					_show()
+			KEY_PAGEUP:
+				if not Session.is_2p:
+					_cur = (_cur - 1 + _maps.size()) % _maps.size()
+					_show()
 			KEY_ESCAPE:
 				Session.goto("lobby")

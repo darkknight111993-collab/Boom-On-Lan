@@ -25,12 +25,17 @@ AuthService="*res://scripts/auth_service.gd"
 SpriteDB="*res://scripts/sprite_db.gd"
 AudioManager="*res://scripts/audio_manager.gd"
 NetworkManager="*res://scripts/network_manager.gd"
+CursorManager="*res://scripts/cursor_manager.gd"
 
 [display]
 
 window/size/viewport_width=800
 window/size/viewport_height=600
 window/stretch/mode="canvas_items"
+
+[gui]
+
+theme/custom_font="res://fonts/cxuni.fnt"
 
 [rendering]
 

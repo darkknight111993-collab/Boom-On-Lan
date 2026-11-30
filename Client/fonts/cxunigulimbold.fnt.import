@@ -1,0 +1,17 @@
+[remap]
+
+importer="font_data_bmfont"
+type="FontFile"
+uid="uid://bg18b1i3w0avb"
+path="res://.godot/imported/cxunigulimbold.fnt-86b1db424c5d52d11cade1f4f70fdddc.fontdata"
+
+[deps]
+
+source_file="res://fonts/cxunigulimbold.fnt"
+dest_files=["res://.godot/imported/cxunigulimbold.fnt-86b1db424c5d52d11cade1f4f70fdddc.fontdata"]
+
+[params]
+
+fallbacks=[]
+compress=true
+scaling_mode=2

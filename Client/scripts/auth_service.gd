@@ -16,17 +16,25 @@ func _ready() -> void:
 	_load_database()
 
 func _load_database() -> void:
-	if FileAccess.file_exists(DB_PATH_USER):
+	var mock_newer: bool = (
+		FileAccess.file_exists(DB_PATH_MOCK)
+		and FileAccess.file_exists(DB_PATH_USER)
+		and FileAccess.get_modified_time(DB_PATH_MOCK) > FileAccess.get_modified_time(DB_PATH_USER)
+	)
+	if FileAccess.file_exists(DB_PATH_USER) and not mock_newer:
 		var raw_u := FileAccess.get_file_as_string(DB_PATH_USER)
 		var parsed_u = JSON.parse_string(raw_u)
 		if parsed_u is Dictionary and parsed_u.has("users"):
 			_db = parsed_u
+			_backfill_mock_afterimage()
 			return
 	if FileAccess.file_exists(DB_PATH_MOCK):
 		var raw_m := FileAccess.get_file_as_string(DB_PATH_MOCK)
 		var parsed_m = JSON.parse_string(raw_m)
 		if parsed_m is Dictionary and parsed_m.has("accounts"):
 			_db = {"users": parsed_m["accounts"].duplicate(true), "inventory": [], "equipped": []}
+			if mock_newer:
+				_save_database()
 			return
 	if FileAccess.file_exists(DB_PATH_DEFAULT):
 		var raw := FileAccess.get_file_as_string(DB_PATH_DEFAULT)
@@ -57,6 +65,55 @@ func _load_database() -> void:
 		"equipped": []
 	}
 	_save_database()
+
+func _backfill_mock_afterimage() -> void:
+	# Non-destructively backfill newly added afterimage fields/Item/AdvMotionBlur from mock_lobby_flow.json into cached user DB
+	if not FileAccess.file_exists(DB_PATH_MOCK):
+		return
+	var parsed_m = JSON.parse_string(FileAccess.get_file_as_string(DB_PATH_MOCK))
+	if not (parsed_m is Dictionary) or not (parsed_m.get("accounts") is Array):
+		return
+	var mock_by_user: Dictionary = {}
+	for ma in parsed_m["accounts"]:
+		if ma is Dictionary:
+			var k: String = str(ma.get("username", "")).to_lower()
+			if k != "" and not mock_by_user.has(k):
+				mock_by_user[k] = ma
+	var changed: bool = false
+	for u in _db.get("users", []):
+		if not (u is Dictionary):
+			continue
+		var ma: Variant = mock_by_user.get(str(u.get("username", "")).to_lower(), null)
+		if not (ma is Dictionary):
+			continue
+		var m_eq: Dictionary = ma.get("equipped", {}) if ma.get("equipped") is Dictionary else {}
+		if m_eq.has("afterimage_style"):
+			if not (u.get("equipped") is Dictionary):
+				u["equipped"] = {}
+			var u_eq: Dictionary = u["equipped"]
+			if not u_eq.has("afterimage_style"):
+				u_eq["afterimage_style"] = int(m_eq["afterimage_style"])
+				changed = true
+		if ma.get("inventory") is Array:
+			var mock_has_adv: bool = false
+			for it_m in ma["inventory"]:
+				if it_m is Dictionary and str(it_m.get("item_code", "")) == "Item/AdvMotionBlur":
+					mock_has_adv = true
+					break
+			if mock_has_adv:
+				if not (u.get("inventory") is Array):
+					u["inventory"] = []
+				var u_inv: Array = u["inventory"]
+				var user_has_adv: bool = false
+				for it_u in u_inv:
+					if it_u is Dictionary and str(it_u.get("item_code", "")) == "Item/AdvMotionBlur":
+						user_has_adv = true
+						break
+				if not user_has_adv:
+					u_inv.append({"item_code": "Item/AdvMotionBlur", "category": "passive", "quantity": 1})
+					changed = true
+	if changed:
+		_save_database()
 
 func _save_database() -> void:
 	var file := FileAccess.open(DB_PATH_USER, FileAccess.WRITE)
@@ -119,6 +176,16 @@ func login(user_id: String, password: String, player_slot: int = 1) -> Dictionar
 		if found_user.has("inventory_data") and found_user["inventory_data"] is Dictionary:
 			inv.from_dict(found_user["inventory_data"] as Dictionary)
 		Session.sync_from_inventory()
+		var eq_src: Dictionary = found_user.get("equipped", {}) if found_user.get("equipped") is Dictionary else {}
+		Session.equipped_afterimage_style = int(eq_src.get("afterimage_style", found_user.get("afterimage_style", 255)))
+		var has_adv_blur: bool = bool(eq_src.get("afterimage_speed_boost", found_user.get("afterimage_speed_boost", false)))
+		if not has_adv_blur and found_user.get("inventory") is Array:
+			# CA.exe sub_80251C / sub_9206CE: owning Item/AdvMotionBlur auto-enables slot 8 variant 1 speed boost
+			for it_rec in found_user["inventory"]:
+				if it_rec is Dictionary and str(it_rec.get("item_code", "")) == "Item/AdvMotionBlur" and int(it_rec.get("quantity", 1)) > 0:
+					has_adv_blur = true
+					break
+		Session.equipped_afterimage_speed_boost = has_adv_blur
 	else:
 		Session.user2_id = uid_str
 		Session.nickname2 = nick_str

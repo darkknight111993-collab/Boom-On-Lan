@@ -11,6 +11,10 @@ var nickname := ""
 var is_2p := false
 var user2_id := ""
 var nickname2 := ""
+# CConfig display toggles (0x8DFC79 defaults = 1; F2/F3/F6 in CGameStage::OnWindowMessage 0x7120F6)
+var show_player_names := true   # CConfig::ShowId (this[27], F2)
+var show_self_indicator := true # CConfig::SelfIndicator (this[24], F3)
+var show_chat_balloon := true   # CConfig::ShowChatBalloon (this[33], F6)
 var selected_server_id := "srv_hn"
 var selected_channel_id := "ch_td_01"
 var active_room_id := 101
@@ -22,6 +26,11 @@ var selected_char := "Character/C00"
 var selected_char_slot := 0
 var game_mode := "normal" # Default mode 1: ĐẠI CHIẾN
 var selected_component_id := 0 # CComponent::MODE_* (sub_73D4B0)
+var team_arrange := 0 # 0: Tự do, 1: Đấu đội (4-Team), 2: Tự động
+var is_room_host := true
+var local_ready := false
+var auto_ready := false
+var bookmarked_maps: Dictionary = {}
 var _lobby_flow: CLobbyFlowClass = null
 var _map_man: CDynamicMapManClass = null
 var _shop_man: CShopItemManClass = null
@@ -90,6 +99,8 @@ var equipped_face := ""
 var equipped_char_deco := ""
 var equipped_id_deco := "emote/IDDeco/IDDeco_C001"
 var equipped_fanfare := "emote/Fanfare/Fanfare000"
+var equipped_afterimage_style: int = 255 # 255 = none; slot 8 style ID (0x5A7C19)
+var equipped_afterimage_speed_boost: bool = false # slot 8 variant 1 speed boost (0x594D68)
 var team_color_idx := 0 # 0: Đỏ (Red - Basic00)
 
 # 2P & 8-slot room cosmetic configurations (slot_idx 0..7 -> {hat, cloth, face, char_deco, id_deco, bomb_skin})
@@ -104,9 +115,16 @@ func toggle_room_slot_state(slot_idx: int) -> String:
 		return "fixed"
 	if room_slot_locked[slot_idx]:
 		room_slot_locked[slot_idx] = false
-		var chars := ["Character/C00", "Character/C01", "Character/C02", "Character/C06", "Character/C03", "Character/C05"]
+		# Use real AI/NPC bombers from fx/Attr/BomberAttr type=3 (N01..N19)
+		var bot_chars := [
+			"Character/N01", "Character/N02", "Character/N03", "Character/N04",
+			"Character/N05", "Character/N06", "Character/N07", "Character/N08",
+			"Character/N09", "Character/N10", "Character/N11", "Character/N12",
+		]
+		var bot_idx: int = slot_idx % bot_chars.size()
 		room_slot_cosmetics[slot_idx] = {
-			"char": chars[slot_idx % chars.size()],
+			"char": bot_chars[bot_idx],
+			"ai_char_id": 20 + bot_idx,
 			"nick": "Bot %d" % (slot_idx + 1),
 			"team_color_idx": slot_idx % 8,
 			"ready": true,
@@ -215,8 +233,9 @@ func roll_random_character() -> String:
 		{"char": "Character/C07", "weight": 10}, # Thịt Mỡ
 		{"char": "Character/C08", "weight": 10}, # Thiên Sứ
 		{"char": "Character/C09", "weight": 10}, # Tí Điệu
-		{"char": "Character/C14", "weight": 3},  # Hải Tặc (Lodumani) - rare ~2.8%
-		{"char": "Character/C15", "weight": 3},  # Ông Già Noel (Santa) - rare ~2.8%
+		{"char": "Character/C14", "weight": 3},  # Hải Tặc (Lodumani) - type=1 rare
+		{"char": "Character/C15", "weight": 3},  # Ông Già Noel (Santa) - type=1 rare
+		{"char": "Character/C16", "weight": 3},  # Nhân vật ẩn C16 - type=1 rare (0x97124a)
 	]
 	var total := 0
 	for item in pool:

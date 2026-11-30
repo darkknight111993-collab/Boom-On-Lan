@@ -6,3 +6,7 @@ extends "res://scripts/modes/c_component.gd"
 
 func _init(p_stage: Node = null) -> void:
 	super._init(MODE_DEFAULT, p_stage)
+
+func check_match_end(players: Array, remaining_ms: int) -> Dictionary:
+	# Classic mode: match ends when <= 1 team has alive bombers (0x70B57D @ 0x70b7c2) or timer hits 0
+	return super.check_match_end(players, remaining_ms)

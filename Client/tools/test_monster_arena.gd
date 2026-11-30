@@ -9,6 +9,7 @@ const CMonsterComponentClass = preload("res://scripts/modes/c_monster_component.
 const CComponentClass = preload("res://scripts/modes/c_component.gd")
 const CGOBossMonClass = preload("res://scripts/objects/cgo_boss_mon.gd")
 const CGOMonMissileClass = preload("res://scripts/objects/cgo_mon_missile.gd")
+const CSkillTableManClass = preload("res://scripts/modes/c_skill_table_man.gd")
 
 var _failures: int = 0
 
@@ -34,6 +35,12 @@ func _initialize() -> void:
 	_test_tv_mn10_season2_sprites_and_missile()
 	_test_tv_mn11_large_scrolling_map_bounds()
 	_test_tv_mn12_scrolling_camera_2p()
+	_test_tv_mn13_script_actions()
+	_test_tv_mn14_passtype_and_movable_area()
+	_test_tv_mn15_objecttable_and_wait_shorthand()
+	_test_tv_mn16_skill_table_man()
+	_test_tv_mn17_monster_bomber_and_bomb_collision()
+	_test_tv_mn18_monster_sfx_and_ot_states()
 
 	if _failures > 0:
 		printerr("FAILED: %d assertion(s) failed." % _failures)
@@ -61,6 +68,7 @@ func _test_tv_mn1_xml_parse() -> void:
 	_assert(int(info["max_hp"]) == 20, "TV-MN1: max_hp == 20")
 	_assert(int(info["anger_hp"]) == 7, "TV-MN1: anger_hp == 7")
 	_assert(bool(info["show_gagebar"]) == true, "TV-MN1: show_gagebar == true")
+	_assert(bool(info["has_gagebar_pos"]) and info["gagebar_pos"] == Vector2i(19, 143), "TV-MN1: gagebarPos == (19,143)")
 	_assert(bool(info["pass_static"]) == true and not bool(info["pass_box"]), "TV-MN1: passType Box=0,static=1")
 
 	var trigs: Dictionary = boss_obj["triggers"]
@@ -309,3 +317,309 @@ func _test_tv_mn12_scrolling_camera_2p() -> void:
 	var sx_far := clampf(1500.0 - origin.x - 300.0, 0.0, max_x)
 	_assert(is_equal_approx(sx_mid, 80.0), "TV-MN12: 2P midpoint scroll = 80px")
 	_assert(is_equal_approx(sx_far, 1000.0), "TV-MN12: far-right scroll clamps at 1000px")
+
+func _test_tv_mn13_script_actions() -> void:
+	# Verify turn, say, settriggeroption (+approach), playanim, move, and specialattack
+	var comp: CMonsterComponentClass = CMonsterComponentClass.new(CComponentClass.MODE_STAGE_CLEAR)
+	var xml := """
+	<StageClearScript><ScriptObjects>
+		<ScriptObject>
+			<InitInfo type="BossTurtle" pos="5,5" fromStart="1" class="1" life="max=10"/>
+			<TriggerTable><Time until="120000">
+				<Trigger type="Default" ActionList="1"/>
+				<Trigger type="Approach" ActionList="2"/>
+			</Time></TriggerTable>
+			<ActionList name="1" next="1">
+				<Action name="turn" direction="right"/>
+				<Action name="say" say01="!!!"/>
+				<Action name="dropitem" tablename="ItemTable04" radius="1" prob="100" dropitemcount="1"/>
+				<Action name="setTriggerOption" trigger="approach" option="type=rectangle,dist=3"/>
+				<Action name="playAnim" anitype="BeforeAttack" count="2" func="PlayAndWait"/>
+				<Action name="move" func="relative" direction="down" len="2" timeout="1500"/>
+			</ActionList>
+			<ActionList name="2" next="1">
+				<Action name="SpecialAttack" type="0"/>
+			</ActionList>
+		</ScriptObject>
+	</ScriptObjects></StageClearScript>
+	"""
+	_assert(comp.load_script_xml(xml), "TV-MN13: script actions XML parsed")
+	var said := []
+	var drops := []
+	var attacks := []
+	var boss: CGOBossMonClass = CGOBossMonClass.new()
+	boss.say_requested.connect(func(_m: Node, t: String) -> void: said.append(t))
+	boss.drop_spawned.connect(func(code: String, c: Vector2i) -> void: drops.append([code, c]))
+	boss.attack_requested.connect(func(_m: Node, info: Dictionary) -> void: attacks.append(info))
+	boss.setup_from_script(comp.stage_script.objects[0], 1)
+
+	_assert(boss.dir == 3, "TV-MN13: turn(right) sets dir == 3")
+	_assert(said.size() == 1 and said[0] == "!!!" and boss.last_say_text == "!!!", "TV-MN13: say emits '!!!'")
+	_assert(drops.size() == 1 and absi(Vector2i(drops[0][1]).x - 5) <= 1 and absi(Vector2i(drops[0][1]).y - 5) <= 1, "TV-MN13: dropitem emits drop_spawned within radius=1")
+	_assert(boss.trigger_options.has("approach") and int(boss.trigger_options["approach"].get("dist", "0")) == 3, "TV-MN13: settriggeroption stores approach dist=3")
+	_assert(boss.action == "beforeattack" and is_equal_approx(boss.action_timer, 0.60), "TV-MN13: playanim(BeforeAttack, count=2) sets 0.60s telegraph")
+
+	# Advance past playanim -> enters move(down, len=2)
+	var open_all := func(_x: int, _y: int) -> bool: return false
+	boss.step_script_ai(0.65, open_all, [], [])
+	_assert(boss.dir == 0 and boss._scripted_move_steps == 2, "TV-MN13: move(down, len=2) sets dir=0 & steps=2")
+
+	# Player enters within dist=3 -> approach trigger fires -> ActionList 2 -> SpecialAttack emits attack_requested
+	boss.step_script_ai(0.05, open_all, [{"cell": Vector2i(7, 5), "alive": true}], [])
+	_assert(boss.current_list_name == "2", "TV-MN13: approach trigger switches to ActionList '2'")
+	_assert(attacks.size() == 1 and String(attacks[0].get("func", "")) == "specialattack", "TV-MN13: SpecialAttack emits attack_requested")
+	boss.free()
+
+func _test_tv_mn14_passtype_and_movable_area() -> void:
+	# CA.exe CMovable (0x95191B / 0x9518FB / 0x72C0DF): 1 = BLOCKED, 0 = PASSABLE; omitted defaults to [1,1,1]
+	var pt_default := CStageClearScriptClass.parse_pass_type("")
+	_assert(bool(pt_default["pass_box"]) and bool(pt_default["pass_static"]) and bool(pt_default["pass_bomb"]), "TV-MN14: omitted passType defaults to blocked [true,true,true]")
+
+	var pt_golem := CStageClearScriptClass.parse_pass_type("box=1,static=1,bomb=1")
+	_assert(bool(pt_golem["pass_box"]) and bool(pt_golem["pass_static"]) and bool(pt_golem["pass_bomb"]), "TV-MN14: SmallGolem passType=1,1,1 -> blocked by box/static/bomb")
+
+	var pt_boss := CStageClearScriptClass.parse_pass_type("Box=0,static=1,bomb=0")
+	_assert(not bool(pt_boss["pass_box"]) and bool(pt_boss["pass_static"]) and not bool(pt_boss["pass_bomb"]), "TV-MN14: BossTurtle passType=0,1,0 -> blocked by static only, passes box & bomb")
+
+	# Verify exact sub_72C0DF blocking decision: k==1 && pass_static, k==2 && pass_box, has_bomb && pass_bomb
+	var eval_blocked := func(pt: Dictionary, tile_kind: int, has_bomb: bool) -> bool:
+		if tile_kind == 1 and bool(pt["pass_static"]):
+			return true
+		if tile_kind == 2 and bool(pt["pass_box"]):
+			return true
+		if has_bomb and bool(pt["pass_bomb"]):
+			return true
+		return false
+	_assert(eval_blocked.call(pt_golem, 1, false) and eval_blocked.call(pt_golem, 2, false) and eval_blocked.call(pt_golem, 0, true), "TV-MN14: SmallGolem blocked by static, box, and bomb")
+	_assert(eval_blocked.call(pt_boss, 1, false) and not eval_blocked.call(pt_boss, 2, false) and not eval_blocked.call(pt_boss, 0, true), "TV-MN14: BossTurtle blocked by static but passes box & bomb")
+
+	# Verify movableArea (0x75CC11 / 0x75C441)
+	var ma_rel := CStageClearScriptClass.parse_movable_area("left=-1,top=-1,right=1,bottom=1,force=1,absolutePos=0", Vector2i(5, 5))
+	_assert(bool(ma_rel["enabled"]) and int(ma_rel["left"]) == 4 and int(ma_rel["right"]) == 6 and int(ma_rel["top"]) == 4 and int(ma_rel["bottom"]) == 6, "TV-MN14: relative movableArea centered on (5,5) -> [4..6, 4..6]")
+	var mon: CGOBossMonClass = CGOBossMonClass.new()
+	mon.movable_area_enabled = true
+	mon.movable_area_left = 4
+	mon.movable_area_top = 4
+	mon.movable_area_right = 6
+	mon.movable_area_bottom = 6
+	_assert(mon.is_cell_in_movable_area(5, 5) and not mon.is_cell_in_movable_area(7, 5), "TV-MN14: is_cell_in_movable_area enforces rect bounds")
+	mon.free()
+
+func _test_tv_mn15_objecttable_and_wait_shorthand() -> void:
+	# Verify NameTable (0x5C7010) + ObjectTable states for Classic, RPG & Season 2 monsters
+	var nt := CGOBossMonClass.get_nametable_names()
+	_assert(nt.size() >= 70, "TV-MN15: ObjectTable/NameTable/data.xml loaded >= 70 monster names")
+	_assert(not CGOBossMonClass.get_monster_ot_states("Game/MonTurtle").is_empty(), "TV-MN15: Game/MonTurtle resolves in objecttable.json")
+	_assert(not CGOBossMonClass.get_monster_ot_states("Game/SmallGolem").is_empty(), "TV-MN15: Game/SmallGolem resolves in objecttable.json")
+	_assert(not CGOBossMonClass.get_monster_ot_states("Monster2nd/Mon_Sancho").is_empty(), "TV-MN15: Season 2 Monster2nd/Mon_Sancho resolves in objecttable.json")
+	_assert(not CGOBossMonClass.get_monster_ot_states("Monster2nd/BossMon_SandKing").is_empty(), "TV-MN15: Season 2 Monster2nd/BossMon_SandKing resolves in objecttable.json")
+
+	# Verify MonAction_00_MonGolem_00/data.xml shorthand <Wait time="1000"/> is parsed
+	var f := FileAccess.open("res://Assets/fx/MapScriptTemplate/MonAction_00_MonGolem_00/data.xml", FileAccess.READ)
+	_assert(f != null, "TV-MN15: MonAction_00_MonGolem_00/data.xml readable")
+	var ta := CStageClearScriptClass._parse_triggers_and_actions(f.get_as_text())
+	var al5: Dictionary = (ta["action_lists"] as Dictionary).get("5", {})
+	var acts5: Array = al5.get("actions", [])
+	var found_wait := false
+	for a in acts5:
+		if String(a.get("name", "")) == "wait" and int(a.get("time", "0")) == 1000:
+			found_wait = true
+			break
+	_assert(found_wait, "TV-MN15: shorthand <Wait time='1000'/> parsed in MonAction_00_MonGolem_00 ActionList '5'")
+
+func _test_tv_mn16_skill_table_man() -> void:
+	# CA.exe CSkillTableMan (0x9C7188 / 0x9C7E66 / 0x9C7FEF) & CSkillTable (0x9C4419 / 0x9C44A8 / 0x9C4399 / 0x9C42F8)
+	CSkillTableManClass.clear_cache()
+	var rpg_tbl := CSkillTableManClass.query_rpg_skill_table()
+	_assert(rpg_tbl != null, "TV-MN16: QueryRPGSkillTable loads RPG/SkillTable/data.xml")
+	_assert(rpg_tbl.get_skill_rank_for_level(0, 10) == 3, "TV-MN16: DirectBomb (Type=0) at lv10 -> 1-based rank 3")
+	_assert(rpg_tbl.get_skill_rank_for_level(0, 10, true) == 0, "TV-MN16: DirectBomb exact_match at lv10 -> 0")
+	_assert(rpg_tbl.get_skill_rank_for_level(0, 7, true) == 3, "TV-MN16: DirectBomb exact_match at lv7 -> 3")
+	_assert(rpg_tbl.get_required_level_for_rank(0, 3) == 7, "TV-MN16: DirectBomb required level for rank 3 == 7")
+	var p_len := rpg_tbl.get_property_value(0, 0, 3)
+	var p_dmg := rpg_tbl.get_property_value(0, 1, 3)
+	var p_cd := rpg_tbl.get_property_value(0, 2, 3)
+	_assert(bool(p_len["ok"]) and int(p_len["value"]) == 4, "TV-MN16: DirectBomb rank 3 Len == 4")
+	_assert(bool(p_dmg["ok"]) and int(p_dmg["value"]) == 460, "TV-MN16: DirectBomb rank 3 Damage == 460")
+	_assert(bool(p_cd["ok"]) and int(p_cd["value"]) == 7000, "TV-MN16: DirectBomb rank 3 Cooltime == 7000")
+	_assert(rpg_tbl.get_skill_rank_for_level(1, 10) == 0, "TV-MN16: CrossBomb (Type=1) at lv10 (<19) -> rank 0")
+	var by_lv := rpg_tbl.get_property_value_by_level(0, 1, 10, -1)
+	_assert(bool(by_lv["ok"]) and int(by_lv["value"]) == 460, "TV-MN16: GetPropertyValueByLevel(0, Damage, lv10) == 460")
+	var by_lv_low := rpg_tbl.get_property_value_by_level(1, 1, 10, -1)
+	_assert(bool(by_lv_low["ok"]) and int(by_lv_low["value"]) == -1, "TV-MN16: GetPropertyValueByLevel below min level preserves default_val (-1)")
+
+	var snow_tbl := CSkillTableManClass.query_skill_table("rpg/SnowBallSkillTable")
+	var zzol_tbl := CSkillTableManClass.query_skill_table("rpg/ZzolmanSkillTable")
+	var ms2_tbl := CSkillTableManClass.query_skill_table("MonsterSeason2/SkillTable")
+	_assert(snow_tbl != null and int(snow_tbl.get_property_value(10, 4, 1)["value"]) == 4, "TV-MN16: SnowBallSkillTable (case-normalized rpg/) BigSnowBall Distance == 4")
+	_assert(zzol_tbl != null and int(zzol_tbl.get_property_value(2, 1, 1)["value"]) == 12, "TV-MN16: ZzolmanSkillTable RectNuclearBomb (Type=2) Power == 12")
+	_assert(ms2_tbl != null and int(ms2_tbl.get_property_value(11, 1, 1)["value"]) == 5, "TV-MN16: MonsterSeason2/SkillTable ThrowNuclearBomb (Type=11) Damage == 5")
+	var loaded := CSkillTableManClass.query_loaded_table_names()
+	_assert(loaded.has("RPG/SnowBallSkillTable") and loaded.has("RPG/ZzolmanSkillTable") and loaded.has("MonsterSeason2/SkillTable"), "TV-MN16: QueryLoadedTableNames returns normalized cached tables")
+
+	# Verify CGOBomber.try_cast_skill() + cooldown gating
+	var BomberClass := preload("res://scripts/objects/cgo_bomber.gd")
+	var bomber := BomberClass.new()
+	bomber.setup(0, "P1", "Character/C00", 1, 1, Color.RED)
+	bomber.skill_level = 10
+	var cast1: Dictionary = bomber.try_cast_skill(rpg_tbl, 0)
+	_assert(bool(cast1["ok"]) and int(cast1["rank"]) == 3 and int(cast1["damage"]) == 460 and bomber.skill_cooldown_ms == 7000, "TV-MN16: CGOBomber casts DirectBomb lv10 (rank 3, dmg 460, cd 7000ms)")
+	var cast2: Dictionary = bomber.try_cast_skill(rpg_tbl, 0)
+	_assert(not bool(cast2["ok"]), "TV-MN16: CGOBomber blocked by skill cooldown")
+	bomber.step_skill_cooldown(7000)
+	var cast3: Dictionary = bomber.try_cast_skill(ms2_tbl, 11)
+	_assert(bool(cast3["ok"]) and int(cast3["distance"]) == 3 and bomber.skill_cooldown_ms == 1000, "TV-MN16: CGOBomber casts MonsterSeason2 ThrowNuclearBomb after cooldown")
+	bomber.free()
+
+func _test_tv_mn17_monster_bomber_and_bomb_collision() -> void:
+	# CA.exe sub_5B9646 / sub_58F806 / sub_71C8AD / sub_953675 / sub_59C61B / sub_596CE4 / sub_592F29 / sub_5AF0BD
+	var c_def := CStageClearScriptClass.parse_collision_attr("")
+	_assert(bool(c_def["collide_user"]) and bool(c_def["collide_bomb"]) and bool(c_def["collide_flames"]) and bool(c_def["collide_mon"]),
+		"TV-MN17: omitted CollisionAttr defaults to [1,1,1,1] (sub_5B9646)")
+	var c_ghost := CStageClearScriptClass.parse_collision_attr("user=1,bomb=0,flames=0")
+	_assert(bool(c_ghost["collide_user"]) and not bool(c_ghost["collide_bomb"]) and not bool(c_ghost["collide_flames"]),
+		"TV-MN17: MonGhost CollisionAttr parses user=1, bomb=0, flames=0")
+	var c_egg := CStageClearScriptClass.parse_collision_attr("user=1,bomb=0,flames=1")
+	_assert(not bool(c_egg["collide_bomb"]) and bool(c_egg["collide_flames"]),
+		"TV-MN17: SM_Egg CollisionAttr parses bomb=0, flames=1")
+
+	var BomberClass := preload("res://scripts/objects/cgo_bomber.gd")
+	var mon: CGOBossMonClass = CGOBossMonClass.new()
+	mon.setup_from_script({
+		"init_info": {
+			"type": "BossTurtle",
+			"npc_type_id": 21,
+			"sprite_prefix": "BM00",
+			"pos": Vector2i(5, 5),
+			"is_boss": true,
+			"max_hp": 10,
+			"collision_size": Vector2i(40, 40),
+			"collide_user": true,
+			"collide_bomb": true,
+			"collide_flames": true,
+		},
+		"triggers": {},
+		"action_lists": {},
+	}, 7, 15, 13)
+	_assert(mon.touch_damage_lethal, "TV-MN17: StageClear/Monster CGOBossMon defaults touch_damage_lethal=true (sub_5AF0BD)")
+	_assert(mon.intersects_bomb_cell(Vector2i(5, 5), 0), "TV-MN17: bomb=1 monster triggers detonation on overlapping player bomb (sub_71C8AD)")
+	_assert(not mon.intersects_bomb_cell(Vector2i(5, 5), -107), "TV-MN17: monster ignores own spawned attack bomb (-100 - instance_id)")
+
+	# Unshielded mounted player -> instant pop_kill (not bubble, mount bypassed)
+	var p1 := BomberClass.new()
+	p1.setup(0, "P1", "Character/C00", 5, 5, Color.RED)
+	p1.mount = {"code": "Ship/Turtle"}
+	mon.check_bomber_collision(p1)
+	_assert(not p1.alive and not p1.in_bubble, "TV-MN17: unshielded mounted player dies instantly on monster touch (sub_5AF0BD -> sub_71538D)")
+	p1.free()
+
+	# Skip conditions: rescue_invuln_ticks (sub_596CE4), spring_ticks (sub_592F29), is_bot (sub_59C61B), personal Shield (sub_5A5423)
+	var p2 := BomberClass.new()
+	p2.setup(1, "P2", "Character/C00", 5, 5, Color.BLUE)
+	p2.rescue_invuln_ticks = 20
+	mon.check_bomber_collision(p2)
+	_assert(p2.alive, "TV-MN17: rescue_invuln_ticks > 0 skips monster touch (sub_596CE4)")
+	p2.rescue_invuln_ticks = 0
+	p2.spring_ticks = 10
+	mon.check_bomber_collision(p2)
+	_assert(p2.alive, "TV-MN17: spring_ticks > 0 skips monster touch (sub_592F29 states 31..34)")
+	p2.spring_ticks = 0
+	p2.is_bot = true
+	mon.check_bomber_collision(p2)
+	_assert(p2.alive, "TV-MN17: is_bot (m_fAiSlot) skips monster touch (sub_59C61B)")
+	p2.is_bot = false
+	p2.shield_ticks = 50
+	p2.shield_is_team = false
+	mon.check_bomber_collision(p2)
+	_assert(p2.alive, "TV-MN17: personal Shield (sub_5A5423) blocks monster kill")
+	p2.shield_is_team = true
+	mon.check_bomber_collision(p2)
+	_assert(not p2.alive, "TV-MN17: TeamShield (sub_5A54B9) does NOT block monster kill in sub_5AF0BD")
+	p2.free()
+
+	# Ghost with user=0 / bomb=0 / flames=0
+	mon.collide_user = false
+	mon.collide_bomb = false
+	mon.collide_flames = false
+	_assert(not mon.intersects_bomb_cell(Vector2i(5, 5), 0), "TV-MN17: bomb=0 monster does NOT trigger bomb detonation")
+	_assert(not mon.hit_by_flame(Vector2i(5, 5)), "TV-MN17: flames=0 monster ignores flame damage (sub_954148)")
+	var p3 := BomberClass.new()
+	p3.setup(2, "P3", "Character/C00", 5, 5, Color.GREEN)
+	mon.check_bomber_collision(p3)
+	_assert(p3.alive, "TV-MN17: user=0 monster deals no touch damage (sub_954148)")
+	p3.free()
+
+	# Season 2 (MODE_MON_SEASON2=22, sub_7D737F -> sub_7D7113): -1 HP, 80t invuln, knockback, dies at 0 HP
+	mon.collide_user = true
+	mon.mode_id = CComponentClass.MODE_MON_SEASON2
+	var ps2 := BomberClass.new()
+	ps2.setup(3, "PS2", "Character/C00", 5, 5, Color.CYAN)
+	ps2.init_mode_hp(3)
+	var x0: float = ps2.position.x
+	mon.check_bomber_collision(ps2)
+	_assert(ps2.alive and ps2.mode_hp == 2 and ps2.rescue_invuln_ticks == 80 and absf(ps2.position.x - x0) == 30.0,
+		"TV-MN17: Season 2 touch deals -1 HP, 80t invuln & ±30px knockback (sub_7D737F/sub_7D5A1B)")
+	ps2.set_cell(5, 5)
+	ps2.rescue_invuln_ticks = 0
+	var x_wall: float = ps2.position.x
+	mon.check_bomber_collision(ps2, func(c: int, _r: int) -> bool: return c == 4)
+	_assert(ps2.position.x == x_wall and ps2.cell.x == 5,
+		"TV-MN17: Season 2 knockback stops at wall instead of clipping into blocked tile (sub_7D5A1B)")
+	ps2.rescue_invuln_ticks = 0
+	ps2.mode_hp = 1
+	mon.check_bomber_collision(ps2)
+	_assert(not ps2.alive and ps2.mode_hp == 0, "TV-MN17: Season 2 player dies when HP reaches 0 (sub_71538D)")
+	ps2.free()
+
+	# RPG (MODE_RPG=17, sub_7AF8E3): HP - mon.damage (sub_75DF90)
+	mon.mode_id = CComponentClass.MODE_RPG
+	mon.touch_damage = 35
+	var prpg := BomberClass.new()
+	prpg.setup(4, "PRPG", "Character/C00", 5, 5, Color.YELLOW)
+	prpg.init_mode_hp(100)
+	mon.check_bomber_collision(prpg)
+	_assert(prpg.alive and prpg.mode_hp == 65 and prpg.rescue_invuln_ticks == 33,
+		"TV-MN17: RPG touch subtracts mon.damage=35 (100 -> 65 HP, sub_7AF8E3)")
+	prpg.rescue_invuln_ticks = 0
+	prpg.mode_hp = 30
+	mon.check_bomber_collision(prpg)
+	_assert(not prpg.alive and prpg.mode_hp == 0, "TV-MN17: RPG player dies when HP drops to 0")
+	prpg.free()
+	mon.free()
+
+func _test_tv_mn18_monster_sfx_and_ot_states() -> void:
+	# CA.exe InitSounds() (0x75AE75..0x7D92C9) & ObjectTable full 0..33 state machine (0x75B67E/0x75B984)
+	var st_turtle := CGOBossMonClass.resolve_sound_table("BossTurtle", "Game/BM00", true)
+	_assert(int(st_turtle.get("die", -1)) == 235 and int(st_turtle.get("move", -1)) == 230 and int(st_turtle.get("damage", -1)) == 231 and int(st_turtle.get("anger", -1)) == 233 and int(st_turtle.get("beforeattack", -1)) == 237 and int(st_turtle.get("lockin", -1)) == 234 and int(st_turtle.get("hurrah", -1)) == 236,
+		"TV-MN18: BossTurtle InitSounds matches 0x76895F (230..237)")
+	var st_octo := CGOBossMonClass.resolve_sound_table("BossMon1", "Game/BigMonster", true)
+	_assert(int(st_octo.get("die", -1)) == 92 and int(st_octo.get("move", -1)) == 95 and int(st_octo.get("damage", -1)) == 91 and int(st_octo.get("anger", -1)) == 90,
+		"TV-MN18: BigMonster (Octopus) InitSounds matches 0x75AE75 (90..95)")
+	var st_sand := CGOBossMonClass.resolve_sound_table("Mon2ndSandKing", "Monster2nd/BossMon_SandKing", true)
+	_assert(int(st_sand.get("die", -1)) == 402 and int(st_sand.get("move", -1)) == 406 and int(st_sand.get("anger", -1)) == 397 and int(st_sand.get("attack", -1)) == 399 and int(st_sand.get("attack2", -1)) == 400 and int(st_sand.get("appear", -1)) == 398,
+		"TV-MN18: SandKing InitSounds matches 0x7D92C9 (397..406)")
+	var st_sancho := CGOBossMonClass.resolve_sound_table("Mon2ndSancho", "Monster2nd/Mon_Sancho", false)
+	_assert(int(st_sancho.get("appear", -1)) == 395 and int(st_sancho.get("die", -1)) == 394 and int(st_sancho.get("attack", -1)) == 393 and int(st_sancho.get("lockin", -1)) == 396,
+		"TV-MN18: Mon_Sancho Season 2 SFX IDs (393..396)")
+
+	# Verify full ObjectTable state resolution + full Die duration (> 0.7s) on Game/BigMonster
+	var boss: CGOBossMonClass = CGOBossMonClass.new()
+	boss.setup_from_script({
+		"init_info": {
+			"type": "BossMon1",
+			"image": "Game/BigMonster",
+			"sprite_prefix": "BM00",
+			"pos": Vector2i(5, 5),
+			"is_boss": true,
+			"max_hp": 10,
+		},
+		"triggers": {},
+		"action_lists": {},
+	}, 1, 15, 13)
+	for st_name in ["start", "walk", "stop", "beforeattack", "attack", "beforeattack2", "attack2", "damage", "anger", "lockin", "hurrah", "die"]:
+		var st_dict: Dictionary = boss._find_ot_state(st_name, "Down")
+		_assert(not st_dict.is_empty(), "TV-MN18: Game/BigMonster resolves ObjectTable state '%s'" % st_name)
+	_assert(boss._die_duration > 0.7, "TV-MN18: Game/BigMonster full Die duration (%.2fs) > legacy 0.7s cap" % boss._die_duration)
+	boss.play_hurrah()
+	_assert(boss.action == "hurrah" and boss._is_waiting and boss.current_list_name == "", "TV-MN18: play_hurrah() enters state 33 Hurrah and halts AI (0x75B984)")
+	boss.free()

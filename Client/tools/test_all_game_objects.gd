@@ -3,7 +3,8 @@ extends SceneTree
 const CMapActionBombClass = preload("res://scripts/objects/c_map_action_bomb.gd")
 const CGOBombClass = preload("res://scripts/objects/cgo_bomb.gd")
 const CGOBomberClass = preload("res://scripts/objects/cgo_bomber.gd")
-const CGOTileClass = preload("res://scripts/objects/cgo_tile.gd")
+const CGOTileFixedBoxClass = preload("res://scripts/objects/cgo_tile_fixed_box.gd")
+const CTileInfoClass = preload("res://scripts/objects/ctile_info.gd")
 const CGOItemClass = preload("res://scripts/objects/cgo_item.gd")
 const CBomberAttrClass = preload("res://scripts/objects/cbomber_attr.gd")
 const CGONpcBasicMonClass = preload("res://scripts/objects/cgo_npc_basic_mon.gd")
@@ -11,7 +12,7 @@ const CItemAttrClass = preload("res://scripts/objects/citem_attr.gd")
 const CGODartClass = preload("res://scripts/objects/cgo_dart.gd")
 const CGONpcAttackMonClass = preload("res://scripts/objects/cgo_npc_attack_mon.gd")
 const CGONpcMonEggClass = preload("res://scripts/objects/cgo_npc_mon_egg.gd")
-const CGOTileMovableBoxClass = preload("res://scripts/objects/cgo_movable_box.gd")
+const CGOTileMovableBoxClass = preload("res://scripts/objects/cgo_tile_movable_box.gd")
 const CGOObstacleTrapClass = preload("res://scripts/objects/cgo_obstacle_trap.gd")
 
 func _init() -> void:
@@ -78,14 +79,13 @@ func _init() -> void:
 	assert(not bomber.in_bubble, "Bomber should be rescued")
 	print("  [PASS] 4. CGOBomber bubble trap, needle & shield mechanics verified")
 
-	# 4. TEST CGOTile (Box & Wall)
-	var tile: Node2D = CGOTileClass.new()
-	tile.setup(4, 4, "Tile00_Box/BoxGray", 2, "Item/Bomb")
+	# 4. TEST CGOTileFixedBox (Box break)
+	var tile := CGOTileFixedBoxClass.new()
+	tile.init_tile(CTileInfoClass.get_info("Tile00_Box/BoxGray"), 0, 4, 4)
 	root_node.add_child(tile)
-	assert(tile.tile_type == 2, "Tile type should be BOX (2)")
-	tile.break_box()
-	assert(tile.is_broken, "Tile should be broken")
-	print("  [PASS] 5. CGOTile box break & drop item verified")
+	assert(tile.cell == Vector2i(4, 4) and not tile.is_broken, "FixedBox should initialize unbroken at (4, 4)")
+	assert(tile.on_hit() == true and tile.is_broken, "FixedBox should break on hit")
+	print("  [PASS] 5. CGOTileFixedBox init & break verified")
 
 	# 5. TEST CGOItem & CItemAttr
 	CItemAttrClass.load_data()
@@ -137,24 +137,33 @@ func _init() -> void:
 	assert(not mon.alive and mon.action == "die", "Monster must enter die state")
 	print("  [PASS] 8. CGONpcBasicMon AI patrol, bomber collision & flame defeat verified")
 
-	# 8. TEST CGODart (Dart Firing, Movement & Collision)
+	# 8. TEST CGODart (Exact CA.exe 0x599ECE raycast + 0x57EC6C 30px/tick bomb detonation)
 	bomber.rescue()
 	assert(not bomber.in_bubble, "Bomber should be rescued before firing dart")
-	var friend_bomber: Node2D = CGOBomberClass.new()
-	friend_bomber.setup(2, "Player2", "Character/C00", 3, 3, Color.RED, false)
-	root_node.add_child(friend_bomber)
-	friend_bomber.trap_in_bubble()
-	assert(friend_bomber.in_bubble, "Friend bomber should be in bubble")
+	bomber.dir = 3 # Right
+	var target_bomb: Node2D = CGOBombClass.new()
+	target_bomb.setup(5, 3, 2, 1)
+	root_node.add_child(target_bomb)
 
-	var dart: Node2D = bomber.try_fire_dart()
+	var rc: Dictionary = CGODartClass.raycast(
+		bomber.cell, bomber.dir, 15, 13,
+		func(c: Vector2i) -> Node2D: return target_bomb if c == Vector2i(5, 3) else null,
+		func(_c: Vector2i) -> bool: return false
+	)
+	assert(rc.hit_bomb == target_bomb and int(rc.distance_px) == 120, "Dart raycast should hit bomb 3 cells away (120px)")
+	var dart: Node2D = bomber.try_fire_dart(int(rc.distance_px), rc.hit_bomb as Node2D)
 	assert(dart != null, "Bomber with dart_count should fire a dart")
 	assert(bomber.dart_count == 2, "Dart count should decrease to 2")
+	var expected_spawn: Vector2 = bomber.position + Vector2(0.0, -20.0)
 	root_node.add_child(dart)
-	dart.position = friend_bomber.position
-	var rescued: bool = dart.check_collision_with_objects([friend_bomber])
-	assert(rescued, "Dart should collide with friendly trapped bomber")
-	assert(not friend_bomber.in_bubble, "Trapped friendly bomber should be rescued by dart")
-	print("  [PASS] 9. CGODart firing, trajectory & bubble rescue verified")
+	assert(dart.position == expected_spawn, "Dart must keep bomber spawn pos after add_child (got %s, expected %s)" % [str(dart.position), str(expected_spawn)])
+	dart.step_tick()
+	assert(dart.position == expected_spawn + Vector2(30.0, 0.0), "Dart must fly +30px right from bomber center")
+	for _dt in range(4):
+		if dart.active:
+			dart.step_tick()
+	assert(not dart.active and target_bomb.is_exploded, "Dart should detonate target bomb on arrival (0x57EC6C)")
+	print("  [PASS] 9. CGODart raycast, 30px/tick flight & bomb detonation verified (0x599ECE/0x57EC6C)")
 
 	# 9. TEST CGONpcAttackMon (Line-of-sight Aggro & Charge)
 	var atk_mon: Node2D = CGONpcAttackMonClass.new()
@@ -187,18 +196,15 @@ func _init() -> void:
 	assert(egg2_hit and egg2.is_destroyed, "Egg hit by flame must be destroyed before hatching")
 	print("  [PASS] 11. CGONpcMonEgg hatch cycle & flame destruction verified")
 
-	# 11. TEST CGOTileMovableBox (Push Box Mechanic)
-	var mbox: Node2D = CGOTileMovableBoxClass.new()
-	mbox.setup(5, 5, "Tile00_Box/BoxGray", 2, "")
+	# 11. TEST CGOTileMoveAbleBox (Push Box Mechanic)
+	var mbox := CGOTileMovableBoxClass.new()
+	mbox.init_tile(null, 0, 5, 5)
 	root_node.add_child(mbox)
-	assert(mbox.cell == Vector2i(5, 5), "Movable box starts at (5, 5)")
-	var pushed: bool = mbox.push(Vector2i(1, 0), empty_block)
-	assert(pushed and mbox.is_sliding, "Movable box must slide when pushed towards open cell")
+	assert(mbox.cell == Vector2i(5, 5) and mbox.can_push(), "Movable box starts pushable at (5, 5)")
+	mbox.push_to(6, 5)
 	assert(mbox.cell == Vector2i(6, 5), "Movable box cell must update to (6, 5)")
-	var block_cell := func(c: int, r: int) -> bool: return c == 7 and r == 5
-	var push_blocked: bool = mbox.push(Vector2i(1, 0), block_cell)
-	assert(not push_blocked, "Movable box must not move when blocked")
-	print("  [PASS] 12. CGOTileMovableBox push sliding & obstacle blocking verified")
+	assert(mbox.on_hit() == true and mbox.is_broken and not mbox.can_push(), "Broken movable box cannot be pushed")
+	print("  [PASS] 12. CGOTileMoveAbleBox push_to & break verified")
 
 	# 12. TEST CGOObstacleTrap (Trap Trigger & Bubble Effect)
 	var trap: Node2D = CGOObstacleTrapClass.new()

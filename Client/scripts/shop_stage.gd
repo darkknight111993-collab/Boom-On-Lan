@@ -5,6 +5,7 @@ extends Control
 const ScreenBuilder = preload("res://scripts/screen_builder.gd")
 const DialogManagerScript = preload("res://scripts/dialog_manager.gd")
 const CGOShopBomberClass = preload("res://scripts/objects/cgo_shop_bomber.gd")
+const CGameSlotClass = preload("res://scripts/ui/c_game_slot.gd")
 
 var dialogs: DialogManagerScript
 var _active_tab: String = "special"
@@ -78,11 +79,15 @@ func _ready() -> void:
 	)
 	add_child(next_btn)
 
-	# Live preview character at exact IDA anchor (546, 186) (0x806B85 @ 0x806c6a)
+	# Live preview character hosted in shared CGameSlot at exact IDA anchor (556, 262) (0x806B85)
+	var preview_slot := CGameSlotClass.new()
+	preview_slot.name = "ShopPreviewSlot"
+	preview_slot.set_slot_pos(Vector2(527.0, 177.0))
+	add_child(preview_slot)
 	_preview_bomber = CGOShopBomberClass.new()
-	add_child(_preview_bomber)
+	var foot_anchor: Vector2 = preview_slot.attach_live_bomber(_preview_bomber)
 	var inv := Session.get_inventory_man()
-	_preview_bomber.setup_preview(Session.selected_char, Session.get_team_color(Session.team_color_idx), inv.equipped_cosmetics, Vector2(556.0, 262.0))
+	_preview_bomber.setup_preview(Session.selected_char, Session.get_team_color(Session.team_color_idx), inv.equipped_cosmetics, foot_anchor)
 
 	_refresh_balances()
 	_refresh_grid()
@@ -115,7 +120,7 @@ func on_action(action: String) -> void:
 		Session.selected_char = chars[(idx + 1) % chars.size()]
 		var inv := Session.get_inventory_man()
 		inv.equipped_cosmetics["character"] = Session.selected_char
-		_preview_bomber.setup_preview(Session.selected_char, Session.get_team_color(Session.team_color_idx), inv.equipped_cosmetics, Vector2(556.0, 262.0))
+		_preview_bomber.setup_preview(Session.selected_char, Session.get_team_color(Session.team_color_idx), inv.equipped_cosmetics, CGameSlotClass.get_character_foot_offset(false))
 	elif action == "shop:recharge" or action == "shop:lucky":
 		dialogs.show_notice("Chức năng nạp Xu / Vòng quay chỉ khả dụng ở bản online.")
 	elif action == "shop:back":
@@ -220,7 +225,7 @@ func _refresh_grid() -> void:
 				inv.equip_item(entry)
 				Session.sync_from_inventory()
 				AuthService.save_active_inventory()
-				_preview_bomber.setup_preview(Session.selected_char, Session.get_team_color(Session.team_color_idx), inv.equipped_cosmetics, Vector2(556.0, 262.0))
+				_preview_bomber.setup_preview(Session.selected_char, Session.get_team_color(Session.team_color_idx), inv.equipped_cosmetics, CGameSlotClass.get_character_foot_offset(false))
 				_set_status("Đã trang bị: %s" % str(entry.get("name_vn", "")))
 				_refresh_balances()
 				_refresh_grid()
@@ -331,7 +336,7 @@ func confirm_buy_dialog() -> Dictionary:
 		Session.sync_from_inventory()
 		AuthService.save_active_inventory()
 		if _preview_bomber:
-			_preview_bomber.setup_preview(Session.selected_char, Session.get_team_color(Session.team_color_idx), inv.equipped_cosmetics, Vector2(556.0, 262.0))
+			_preview_bomber.setup_preview(Session.selected_char, Session.get_team_color(Session.team_color_idx), inv.equipped_cosmetics, CGameSlotClass.get_character_foot_offset(false))
 		_set_status("Đã mua & trang bị: %s" % str(entry.get("name_vn", "")))
 	else:
 		var cur_txt := "Xu" if str(entry.get("currency", "lucci")) == "cash" else "Lucci"

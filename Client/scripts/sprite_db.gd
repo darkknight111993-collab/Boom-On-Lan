@@ -182,10 +182,26 @@ func get_map_icon(map_name: String, icon_size := Vector2i(24, 21)) -> Texture2D:
 	return tex
 
 # Multi-layer character composite frame (handles A/B/C static & adjust layers seamlessly)
-func get_character_frame(char_prefix: String, action: String = "WalkDown", frame: int = 0) -> Dictionary:
+const NO_ABC_ACTIONS: Array[String] = ["Die", "Faint", "Ghost", "GhostInOut", "Attack", "Flag", "Locking", "BeforeAttackB", "AttackB_Down", "AttackB_Up", "AttackB_Left", "AttackB_Right"]
+
+func get_character_portrait(char_prefix: String, is_dead: bool = false) -> Texture2D:
 	if char_prefix.begins_with("Character/"):
 		char_prefix = char_prefix.substr(10)
-	var key := "%s#%s#%d" % [char_prefix, action, frame]
+	var act := "PortraitDie" if is_dead else "Portrait"
+	for path in [
+		"Character/%s-%s_ALayerStatic" % [char_prefix, act],
+		"Character/%s-%sLayerStatic" % [char_prefix, act],
+		"Character/%s-%s_CLayerStatic" % [char_prefix, act],
+	]:
+		var f := get_frame(path, 0)
+		if not f.is_empty() and f.get("texture") != null:
+			return f["texture"]
+	return null
+
+func get_character_frame(char_prefix: String, action: String = "WalkDown", frame: int = 0, hide_body: bool = false, hide_hat: bool = false) -> Dictionary:
+	if char_prefix.begins_with("Character/"):
+		char_prefix = char_prefix.substr(10)
+	var key := "%s#%s#%d#%d%d" % [char_prefix, action, frame, 1 if hide_body else 0, 1 if hide_hat else 0]
 	if _char_frame_cache.has(key):
 		return _char_frame_cache[key]
 
@@ -195,48 +211,80 @@ func get_character_frame(char_prefix: String, action: String = "WalkDown", frame
 	var ch := 0
 	var pivot := Vector2.ZERO
 
-	if action == "Die" or action == "Faint":
-		var af := get_frame("Character/%s-%sLayerAdjust" % [char_prefix, action], frame)
+	# 1. Shared Snow* actions (Character/SnowDying_ALayer*, SnowHit03_ALayer*, SnowSpin*_ALayer*)
+	if action.begins_with("Snow"):
+		var af := get_frame("Character/%s_ALayerAdjust" % action, frame)
 		if not af.is_empty():
 			adjust_frames.append(af)
 			if cw == 0 and af.has("canvas_size"):
-				cw = int(af.canvas_size.x)
-				ch = int(af.canvas_size.y)
-				pivot = af.pivot
-		var sf := get_frame("Character/%s-%sLayerStatic" % [char_prefix, action], frame)
+				cw = int(af.canvas_size.x); ch = int(af.canvas_size.y); pivot = af.pivot
+		var sf := get_frame("Character/%s_ALayerStatic" % action, frame)
 		if not sf.is_empty():
 			static_frames.append(sf)
 			if cw == 0 and sf.has("canvas_size"):
-				cw = int(sf.canvas_size.x)
-				ch = int(sf.canvas_size.y)
-				pivot = sf.pivot
+				cw = int(sf.canvas_size.x); ch = int(sf.canvas_size.y); pivot = sf.pivot
+	# 2. Actions stored without _A/_B/_C suffix (Die, Faint, Ghost, GhostInOut, Attack, Flag, Locking, AttackB_*)
+	elif NO_ABC_ACTIONS.has(action):
+		var af := get_frame("Character/%s-%sLayerAdjust" % [char_prefix, action], frame)
+		if af.is_empty():
+			af = get_frame("Character/%s-%s_ALayerAdjust" % [char_prefix, action], frame)
+		if not af.is_empty():
+			adjust_frames.append(af)
+			if cw == 0 and af.has("canvas_size"):
+				cw = int(af.canvas_size.x); ch = int(af.canvas_size.y); pivot = af.pivot
+		var sf := get_frame("Character/%s-%sLayerStatic" % [char_prefix, action], frame)
+		if sf.is_empty():
+			sf = get_frame("Character/%s-%s_ALayerStatic" % [char_prefix, action], frame)
+		if not sf.is_empty():
+			static_frames.append(sf)
+			if cw == 0 and sf.has("canvas_size"):
+				cw = int(sf.canvas_size.x); ch = int(sf.canvas_size.y); pivot = sf.pivot
 	else:
-		var adjust_layer_names := ["BLayerAdjust", "CLayerAdjust", "ALayerAdjust"]
-		var static_layer_names := ["BLayerStatic", "CLayerStatic", "ALayerStatic"]
+		# Handle B01 Walking* naming (B01-WalkingDown_ALayerStatic vs WalkDown)
+		var eff_action := action
+		if action.begins_with("Walk") and not action.begins_with("Walking"):
+			var test_dir := resolve_sprite_dir("Character/%s-%s_ALayerStatic" % [char_prefix, action])
+			if not FileAccess.file_exists(test_dir.path_join("sprite.json")):
+				var alt_act := "Walking" + action.substr(4)
+				var alt_dir := resolve_sprite_dir("Character/%s-%s_ALayerStatic" % [char_prefix, alt_act])
+				if FileAccess.file_exists(alt_dir.path_join("sprite.json")):
+					eff_action = alt_act
 
+		var adjust_layer_names: Array[String] = []
+		var static_layer_names: Array[String] = []
+		if not hide_body:
+			adjust_layer_names.append("BLayerAdjust")
+			static_layer_names.append("BLayerStatic")
+		if not hide_hat:
+			adjust_layer_names.append("CLayerAdjust")
+			static_layer_names.append("CLayerStatic")
+		adjust_layer_names.append("ALayerAdjust")
+		static_layer_names.append("ALayerStatic")
+
+		var fallback_walk := "WalkingDown" if eff_action.begins_with("Walking") else "WalkDown"
 		for l_name in adjust_layer_names:
-			var sp := "Character/%s-%s_%s" % [char_prefix, action, l_name]
+			var sp := "Character/%s-%s_%s" % [char_prefix, eff_action, l_name]
 			var f := get_frame(sp, frame)
-			if f.is_empty() and action != "WalkDown":
-				f = get_frame("Character/%s-WalkDown_%s" % [char_prefix, l_name], 0)
+			if f.is_empty() and l_name == "ALayerAdjust":
+				f = get_frame("Character/%s-%sLayerAdjust" % [char_prefix, eff_action], frame)
+			if f.is_empty() and eff_action != fallback_walk:
+				f = get_frame("Character/%s-%s_%s" % [char_prefix, fallback_walk, l_name], 0)
 			if not f.is_empty():
 				adjust_frames.append(f)
 				if cw == 0 and f.has("canvas_size"):
-					cw = int(f.canvas_size.x)
-					ch = int(f.canvas_size.y)
-					pivot = f.pivot
+					cw = int(f.canvas_size.x); ch = int(f.canvas_size.y); pivot = f.pivot
 
 		for l_name in static_layer_names:
-			var sp := "Character/%s-%s_%s" % [char_prefix, action, l_name]
+			var sp := "Character/%s-%s_%s" % [char_prefix, eff_action, l_name]
 			var f := get_frame(sp, frame)
-			if f.is_empty() and action != "WalkDown":
-				f = get_frame("Character/%s-WalkDown_%s" % [char_prefix, l_name], 0)
+			if f.is_empty() and l_name == "ALayerStatic":
+				f = get_frame("Character/%s-%sLayerStatic" % [char_prefix, eff_action], frame)
+			if f.is_empty() and eff_action != fallback_walk:
+				f = get_frame("Character/%s-%s_%s" % [char_prefix, fallback_walk, l_name], 0)
 			if not f.is_empty():
 				static_frames.append(f)
 				if cw == 0 and f.has("canvas_size"):
-					cw = int(f.canvas_size.x)
-					ch = int(f.canvas_size.y)
-					pivot = f.pivot
+					cw = int(f.canvas_size.x); ch = int(f.canvas_size.y); pivot = f.pivot
 
 	if adjust_frames.is_empty() and static_frames.is_empty():
 		return {}

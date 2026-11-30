@@ -7,6 +7,7 @@ extends RefCounted
 
 const GRID_W := 15
 const GRID_H := 13
+const CGOTileSpecialClass = preload("res://scripts/objects/cgo_tile_special.gd")
 
 # Verified NpcType string -> integer ID registry (sub_C0789B @ 0xC0789B)
 const NPC_TYPE_IDS: Dictionary = {
@@ -97,10 +98,12 @@ const ACTION_IDS: Dictionary = {
 	"destroystaticbox": 14,
 	"changebgm": 15,
 	"ai": 16,
+	"tilecontrol": 17,
 }
 
 var options: Dictionary = {}
 var objects: Array[Dictionary] = []
+var special_tiles: CGOTileSpecialClass.CSpecialTileAttrList = CGOTileSpecialClass.CSpecialTileAttrList.new()
 
 static func parse_life_attr(life_str: String) -> Dictionary:
 	var result := {
@@ -126,10 +129,11 @@ static func parse_life_attr(life_str: String) -> Dictionary:
 	return result
 
 static func parse_pass_type(pass_str: String) -> Dictionary:
+	# CA.exe CMovable ctor (0x95191B) defaults m_passFlags[0..3] = [1, 1, 1, 1] (1 = BLOCKED, 0 = PASSABLE; 0x72C0DF).
 	var result := {
-		"pass_box": false,
-		"pass_static": false,
-		"pass_bomb": false,
+		"pass_box": true,
+		"pass_static": true,
+		"pass_bomb": true,
 	}
 	if pass_str.strip_edges().is_empty():
 		return result
@@ -138,7 +142,7 @@ static func parse_pass_type(pass_str: String) -> Dictionary:
 		if kv.size() < 2:
 			continue
 		var k := kv[0].strip_edges().to_lower()
-		var flag := int(kv[1].strip_edges()) != 0
+		var flag := _parse_bool_attr(kv[1].strip_edges(), true)
 		match k:
 			"box":
 				result["pass_box"] = flag
@@ -147,6 +151,83 @@ static func parse_pass_type(pass_str: String) -> Dictionary:
 			"bomb":
 				result["pass_bomb"] = flag
 	return result
+
+static func parse_collision_attr(attr_str: String) -> Dictionary:
+	# CA.exe CGONpcObject ctor (sub_5B9646 @ 0x5b9727..0x5b9739) defaults [user, bomb, flames, mon] = [1, 1, 1, 1].
+	var result := {
+		"collide_user": true,
+		"collide_bomb": true,
+		"collide_flames": true,
+		"collide_mon": true,
+	}
+	if attr_str.strip_edges().is_empty():
+		return result
+	for part in attr_str.split(",", false):
+		var kv := part.split("=", false)
+		if kv.size() < 2:
+			continue
+		var k := kv[0].strip_edges().to_lower()
+		var flag := _parse_bool_attr(kv[1].strip_edges(), true)
+		match k:
+			"user":
+				result["collide_user"] = flag
+			"bomb":
+				result["collide_bomb"] = flag
+			"flames", "flame":
+				result["collide_flames"] = flag
+			"mon":
+				result["collide_mon"] = flag
+	return result
+
+static func parse_movable_area(area_str: String, spawn_pos: Vector2i) -> Dictionary:
+	# CA.exe sub_49A760 (0x49b201..0x49b5e3) -> sub_75CC11: relative to spawn_pos unless absolutePos != 0.
+	var out := {"enabled": false, "left": 0, "top": 0, "right": 0, "bottom": 0}
+	if area_str.strip_edges().is_empty():
+		return out
+	var l := 0
+	var t := 0
+	var r := 0
+	var b := 0
+	var has_l := false
+	var has_t := false
+	var has_r := false
+	var has_b := false
+	var force_flag := 0
+	var abs_flag := 0
+	for part in area_str.split(",", false):
+		var kv := part.split("=", false)
+		if kv.size() < 2:
+			continue
+		var k := kv[0].strip_edges().to_lower()
+		var v := int(kv[1].strip_edges())
+		match k:
+			"left":
+				l = v; has_l = true
+			"top":
+				t = v; has_t = true
+			"right":
+				r = v; has_r = true
+			"bottom":
+				b = v; has_b = true
+			"force":
+				force_flag = v
+			"absolutepos":
+				abs_flag = v
+	if not (has_l and has_t and has_r and has_b):
+		return out
+	if l == 0 and t == 0 and r == 0 and b == 0:
+		return out
+	if abs_flag == 0:
+		l += spawn_pos.x
+		r += spawn_pos.x
+		t += spawn_pos.y
+		b += spawn_pos.y
+	out["enabled"] = force_flag != 0
+	out["left"] = l
+	out["top"] = t
+	out["right"] = r
+	out["bottom"] = b
+	return out
 
 static func parse_duration_range(dur_str: String) -> Vector2i:
 	# Matches sub_774989: sscanf(str, "%u~%u", &min_ms, &max_ms); if 1 value, max = min.
@@ -269,9 +350,10 @@ static func resolve_monster_sprite_prefix(npc_type: String, image_attr: String) 
 		return "SM03"
 	return "SM01"
 
-func parse_xml(xml_text: String) -> bool:
+func parse_xml(xml_text: String, mon_level: int = 1, difficulty: int = 0) -> bool:
 	options.clear()
 	objects.clear()
+	special_tiles.clear()
 	if xml_text.strip_edges().is_empty():
 		return false
 
@@ -294,6 +376,7 @@ func parse_xml(xml_text: String) -> bool:
 			"play_time_ms": int(attrs.get("playtime", "120000")),
 			"game_end_wait_ms": int(attrs.get("gameendwaittime", "0")),
 			"bgm": String(attrs.get("bgm", "")),
+			"skill_table_name": String(attrs.get("skilltablename", "")),
 			"clear_bonuses": bonuses,
 		}
 
@@ -329,33 +412,56 @@ func parse_xml(xml_text: String) -> bool:
 		var m_ovr := re_ovr.search(m_tpl.get_string(2))
 		if m_ovr != null:
 			ovr_attrs = _parse_attrs(m_ovr.get_string(1))
-		objects.append(_build_template_object(mon_info, mon_action, ovr_attrs))
+		objects.append(_build_template_object(mon_info, mon_action, ovr_attrs, mon_level, difficulty))
 
-	return not objects.is_empty()
+	# 4. Parse <specialtile><tile pos="col,row" type="..." attr1="..."/></specialtile> (sub_492577 -> sub_49235C)
+	var re_st := RegEx.new()
+	re_st.compile("(?is)<specialtile\\b[^>]*>([\\s\\S]*?)</specialtile>")
+	var re_tile := RegEx.new()
+	re_tile.compile("(?is)<tile\\b([^>]*)/?>")
+	for m_st in re_st.search_all(clean):
+		for m_t in re_tile.search_all(m_st.get_string(1)):
+			special_tiles.parse_tile_dict(_parse_attrs(m_t.get_string(1)))
+
+	return not objects.is_empty() or not special_tiles.get_entries().is_empty()
 
 static func _build_init_info(init_attrs: Dictionary) -> Dictionary:
 	var life := parse_life_attr(String(init_attrs.get("life", "")))
 	var pass_info := parse_pass_type(String(init_attrs.get("passtype", "")))
+	var coll_info := parse_collision_attr(String(init_attrs.get("collisionattr", "")))
 	var npc_type := String(init_attrs.get("type", "BasicMon"))
 	var image_attr := String(init_attrs.get("image", ""))
 	var is_boss_flag := _parse_bool_attr(String(init_attrs.get("boss", "0")), false) or npc_type.to_lower().begins_with("boss") or int(life["max_hp"]) > 1
+	var spawn_pos := parse_pos_attr(String(init_attrs.get("pos", "7,6")))
+	var gbar_str := String(init_attrs.get("gagebarpos", "")).strip_edges()
+	var has_gbar_pos := not gbar_str.is_empty() and gbar_str.contains(",")
+	var gbar_pos := parse_pos_attr(gbar_str) if has_gbar_pos else Vector2i.ZERO
 	return {
 		"type": npc_type,
 		"npc_type_id": get_npc_type_id(npc_type),
 		"image": image_attr,
 		"sprite_prefix": resolve_monster_sprite_prefix(npc_type, image_attr),
-		"pos": parse_pos_attr(String(init_attrs.get("pos", "7,6"))),
+		"pos": spawn_pos,
 		"from_start": _parse_bool_attr(String(init_attrs.get("fromstart", "1")), true),
+		"no_influence_game_end": _parse_bool_attr(String(init_attrs.get("noinfluencegameend", "0")), false),
 		"obj_class": int(init_attrs.get("class", "0")),
 		"is_boss": is_boss_flag,
 		"max_hp": int(life["max_hp"]),
 		"anger_hp": int(life["anger_hp"]),
 		"show_gagebar": bool(life["show_gagebar"]),
+		"has_gagebar_pos": has_gbar_pos,
+		"gagebar_pos": gbar_pos,
 		"collision_size": parse_size_attr(String(init_attrs.get("collisionsize", "40x40"))),
 		"fire_pos": parse_fire_pos(String(init_attrs.get("firepos", ""))),
 		"pass_box": bool(pass_info["pass_box"]),
 		"pass_static": bool(pass_info["pass_static"]),
 		"pass_bomb": bool(pass_info["pass_bomb"]),
+		"collide_user": bool(coll_info["collide_user"]),
+		"collide_bomb": bool(coll_info["collide_bomb"]),
+		"collide_flames": bool(coll_info["collide_flames"]),
+		"collide_mon": bool(coll_info["collide_mon"]),
+		"damage": maxi(1, int(init_attrs.get("damage", "1"))),
+		"movable_area": parse_movable_area(String(init_attrs.get("movablearea", "")), spawn_pos),
 		"lucci": String(init_attrs.get("lucci", "")),
 		"raw_attrs": init_attrs,
 	}
@@ -370,7 +476,7 @@ static func _parse_triggers_and_actions(xml_body: String) -> Dictionary:
 	var re_alist := RegEx.new()
 	re_alist.compile("(?is)<ActionList\\b([^>]*)>([\\s\\S]*?)</ActionList>")
 	var re_act := RegEx.new()
-	re_act.compile("(?is)<Action\\b([^>]*)/?>")
+	re_act.compile("(?is)<(Action|Wait)\\b([^>]*)/?>")
 
 	var triggers: Dictionary = {}
 	for m_t in re_trig.search_all(body):
@@ -388,12 +494,17 @@ static func _parse_triggers_and_actions(xml_body: String) -> Dictionary:
 			continue
 		var actions: Array[Dictionary] = []
 		for m_a in re_act.search_all(m_al.get_string(2)):
-			var aa := _parse_attrs(m_a.get_string(1))
-			var act_name := String(aa.get("name", "")).to_lower()
+			var tag_l := m_a.get_string(1).to_lower()
+			var aa := _parse_attrs(m_a.get_string(2))
+			var act_name := "wait" if tag_l == "wait" else String(aa.get("name", "")).to_lower()
 			if act_name.is_empty():
 				continue
 			aa["name"] = act_name
 			aa["action_id"] = int(ACTION_IDS.get(act_name, 0))
+			if act_name == "tilecontrol":
+				var tc := CGOTileSpecialClass.CMapActionTileControl.new()
+				tc.parse_attrs(aa)
+				aa["tile_control"] = tc
 			actions.append(aa)
 		action_lists[al_name] = {
 			"name": al_name,
@@ -412,8 +523,29 @@ static func _load_template_xml(rel_path: String) -> String:
 	var f := FileAccess.open(full_path, FileAccess.READ)
 	return f.get_as_text() if f != null else ""
 
-static func _build_template_object(mon_info: String, mon_action: String, ovr: Dictionary) -> Dictionary:
-	# 1. Load real MonInfo data.xml and merge <OverrideInitInfo> on top
+static func _extract_level_difficulty_override(info_xml: String, mon_level: int, difficulty: int) -> Dictionary:
+	# Mirrors CA.exe sub_49C43B (0x49C5FA..0x49C677): <MonLevel value="a4"> -> <Difficulty value="a5"> -> <OverrideInitInfo>
+	var re_lv := RegEx.new()
+	re_lv.compile("(?is)<MonLevel\\b([^>]*)>([\\s\\S]*?)</MonLevel>")
+	var re_diff := RegEx.new()
+	re_diff.compile("(?is)<Difficulty\\b([^>]*)>([\\s\\S]*?)</Difficulty>")
+	var re_ovr := RegEx.new()
+	re_ovr.compile("(?is)<OverrideInitInfo\\b([^>]*)/?>")
+	for m_lv in re_lv.search_all(info_xml):
+		var lv_attrs := _parse_attrs(m_lv.get_string(1))
+		if int(lv_attrs.get("value", "-1")) != mon_level:
+			continue
+		for m_df in re_diff.search_all(m_lv.get_string(2)):
+			var df_attrs := _parse_attrs(m_df.get_string(1))
+			if int(df_attrs.get("value", "-1")) != difficulty:
+				continue
+			var m_o := re_ovr.search(m_df.get_string(2))
+			if m_o != null:
+				return _parse_attrs(m_o.get_string(1))
+	return {}
+
+static func _build_template_object(mon_info: String, mon_action: String, ovr: Dictionary, mon_level: int = 1, difficulty: int = 0) -> Dictionary:
+	# 1. Load real MonInfo data.xml, apply <MonLevel>/<Difficulty> override (0x49C43B), then merge map <OverrideInitInfo>
 	var info_xml := _load_template_xml(mon_info)
 	var init_info: Dictionary = {}
 	if not info_xml.is_empty():
@@ -422,6 +554,9 @@ static func _build_template_object(mon_info: String, mon_action: String, ovr: Di
 		var m_init := re_init.search(info_xml)
 		if m_init != null:
 			var merged_attrs := _parse_attrs(m_init.get_string(1))
+			var tpl_ovr := _extract_level_difficulty_override(info_xml, mon_level, difficulty)
+			for tk in tpl_ovr.keys():
+				merged_attrs[tk] = tpl_ovr[tk]
 			for k in ovr.keys():
 				merged_attrs[k] = ovr[k]
 			init_info = _build_init_info(merged_attrs)

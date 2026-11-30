@@ -1,8 +1,10 @@
 class_name CGODart
 extends "res://scripts/objects/c_game_object.gd"
 
-## CGODart - Phi tiêu bắn thẳng
-## Ported from CA.exe CGODart (sub_4394D5, sub_43D4D0, sub_43D544)
+## CGODart - Visual thrown dart projectile (CA.exe ??_7CGODart@@6B@ @ 0xC30394).
+## Exact parity with CGOBomber::UseDart (0x599ECE), CGODart::Init (0x57EC06), and CGODart::Update (0x57EC6C).
+## Target/wall raycast happens once at fire time (0x599fa2..0x59a002); CGODart flies 30px per 30ms tick
+## and triggers bomb detonation on arrival (1200 * dist / 1000 ms).
 
 signal hit_target(target: Node2D)
 signal expired()
@@ -13,115 +15,107 @@ const DIR_UP := 1
 const DIR_LEFT := 2
 const DIR_RIGHT := 3
 
-const DIR_VECTORS := [
-	Vector2(0, 1),  # DOWN
-	Vector2(0, -1), # UP
-	Vector2(-1, 0), # LEFT
-	Vector2(1, 0)   # RIGHT
+const DIR_STEPS: Array[Vector2i] = [
+	Vector2i(0, 1),  # DOWN
+	Vector2i(0, -1), # UP
+	Vector2i(-1, 0), # LEFT
+	Vector2i(1, 0),  # RIGHT
 ]
 
-# ThrownDart frames mapping: DOWN->3, UP->1, LEFT->2, RIGHT->0
-const DIR_FRAMES := [3, 1, 2, 0]
+# ThrownDart frames mapping from ObjectTable (0=Left, 1=Up, 2=Right, 3=Down) -> CGOBomber dir (0=D,1=U,2=L,3=R)
+const DIR_FRAMES: Array[int] = [3, 1, 0, 2]
+const STEP_PX := 30 # 30 px per 30ms tick = 1000 px/s (0x57EC6C @ 0x57ec98..0x57ecc6)
 
 @export var direction: int = DIR_DOWN
-@export var speed: float = 1000.0 # 30 px per 30ms tick = 1000 px/s
-@export var max_distance: float = 600.0 # 15 tiles * 40 px
+@export var max_distance: int = 600 # this[36] (0x57ec57)
 
 var owner_bomber: Node2D = null
-var distance_traveled: float = 0.0
+var target_bomb: Node2D = null
+var distance_traveled: int = 0 # this[37] (0x57ec50)
 var active: bool = true
+var _spawn_pos: Vector2 = Vector2.ZERO
+var _has_spawn_pos: bool = false
+
+static func raycast(
+	start_cell: Vector2i,
+	p_direction: int,
+	cols: int,
+	rows: int,
+	find_bomb_cb: Callable = Callable(),
+	is_blocked_cb: Callable = Callable()
+) -> Dictionary:
+	# Exact CA.exe CGOBomber::UseDart (0x599ECE @ 0x599fa2..0x59a002)
+	var step_dir: Vector2i = DIR_STEPS[clampi(p_direction, 0, 3)]
+	var cell: Vector2i = start_cell
+	var dist_px: int = CELL_SIZE
+	var hit_bomb: Node2D = null
+	while true:
+		cell += step_dir
+		if cell.x < 0 or cell.x >= cols or cell.y < 0 or cell.y >= rows:
+			break
+		if find_bomb_cb.is_valid():
+			var b: Variant = find_bomb_cb.call(cell)
+			if b != null and is_instance_valid(b) and b.get("is_exploded") != true:
+				hit_bomb = b as Node2D
+				break
+		if is_blocked_cb.is_valid() and bool(is_blocked_cb.call(cell)):
+			break
+		dist_px += CELL_SIZE
+	return {
+		"distance_px": dist_px,
+		"hit_bomb": hit_bomb,
+		"hit_cell": cell,
+		"explode_delay_ms": int(1200 * dist_px / 1000),
+	}
 
 func _ready() -> void:
 	super._ready()
+	if _has_spawn_pos:
+		position = _spawn_pos # Preserve exact spawn offset (CGameObject._ready resets to cell anchor)
 	_update_direction_frame()
 
-func setup(p_owner: Node2D, p_start_pos: Vector2, p_direction: int, p_map_origin: Vector2 = Vector2(20, 41)) -> void:
+func setup(
+	p_owner: Node2D,
+	p_start_pos: Vector2,
+	p_direction: int,
+	p_map_origin: Vector2 = Vector2(20, 41),
+	p_max_distance: int = 600,
+	p_target_bomb: Node2D = null
+) -> void:
+	# Exact CA.exe sub_599ECE -> sub_57EC06: (40*gx, 40*(gy+1)-20)
 	owner_bomber = p_owner
 	map_origin = p_map_origin
+	if p_owner != null and "cell" in p_owner:
+		cell = p_owner.cell
 	direction = clampi(p_direction, 0, 3)
-	position = p_start_pos
-	# Anchor offset: in CA.exe, dart starts at y - 20
-	position.y -= 20
+	max_distance = maxi(p_max_distance, STEP_PX)
+	distance_traveled = 0
+	target_bomb = p_target_bomb
+	active = true
+	_spawn_pos = p_start_pos + Vector2(0.0, -20.0)
+	_has_spawn_pos = true
+	position = _spawn_pos
+	z_index = calc_airborne_z(position.x - map_origin.x, position.y - map_origin.y)
 	_update_direction_frame()
 
 func _update_direction_frame() -> void:
 	var fr_idx: int = DIR_FRAMES[clampi(direction, 0, 3)]
 	play_anim("Item/ThrownDart", [[fr_idx, 999]], false)
 
-func _physics_process(delta: float) -> void:
+func step_tick() -> void:
+	# Exact CA.exe CGODart::Update (0x57EC6C): +30px/tick, disappear when traveled + 30 > max_distance
 	if not active:
 		return
-	
-	var dir_vec: Vector2 = DIR_VECTORS[clampi(direction, 0, 3)]
-	var step: float = speed * delta
-	distance_traveled += step
-	position += dir_vec * step
-	
-	# Compute current cell
-	var local_pos := position - map_origin
-	var col := int(floor(local_pos.x / CELL_SIZE))
-	var row := int(floor(local_pos.y / CELL_SIZE))
-	
-	# Check boundary
-	if col < 0 or col >= 15 or row < 0 or row >= 13 or distance_traveled >= max_distance:
+	var step_dir: Vector2i = DIR_STEPS[clampi(direction, 0, 3)]
+	position += Vector2(step_dir.x * STEP_PX, step_dir.y * STEP_PX)
+	distance_traveled += STEP_PX
+	if distance_traveled + STEP_PX > max_distance:
+		distance_traveled = max_distance
+		if target_bomb != null and is_instance_valid(target_bomb) and target_bomb.get("is_exploded") != true:
+			hit_target.emit(target_bomb)
+			if target_bomb.has_method("explode"):
+				target_bomb.explode()
 		expire()
-		return
-
-func check_collision_with_objects(objects: Array) -> bool:
-	if not active:
-		return false
-	
-	var my_rect := Rect2(position - Vector2(10, 10), Vector2(20, 20))
-	
-	for obj in objects:
-		if obj == null or not is_instance_valid(obj) or obj == owner_bomber:
-			continue
-		
-		# Check Bomb
-		if obj.has_method("explode") and obj.get("active") != false:
-			var obj_rect := Rect2(obj.position - Vector2(20, 20), Vector2(40, 40))
-			if my_rect.intersects(obj_rect):
-				hit_target.emit(obj)
-				obj.explode()
-				expire()
-				return true
-		
-		# Check Bomber (rescues or eliminates)
-		if obj.get("is_trapped") != null and obj.is_trapped:
-			var obj_rect := Rect2(obj.position - Vector2(20, 39), Vector2(40, 40))
-			if my_rect.intersects(obj_rect):
-				hit_target.emit(obj)
-				var is_same_team := false
-				if owner_bomber and owner_bomber.get("team_color") != null and obj.get("team_color") != null:
-					is_same_team = (owner_bomber.team_color == obj.team_color)
-				
-				if is_same_team:
-					if obj.has_method("rescue"):
-						obj.rescue()
-				else:
-					if obj.has_method("pop_kill"):
-						obj.pop_kill()
-				expire()
-				return true
-		
-		# Check Monster
-		if obj.has_method("hit_by_flame") and obj.get("is_dead") != true:
-			var obj_rect := Rect2(obj.position - Vector2(20, 39), Vector2(40, 40))
-			if my_rect.intersects(obj_rect):
-				hit_target.emit(obj)
-				obj.hit_by_flame(Vector2.ZERO)
-				expire()
-				return true
-		
-		# Check solid obstacle / box
-		if obj.get("is_obstacle") == true or (obj.get("is_broken") == false and obj.has_method("hit_by_flame")):
-			var obj_rect := Rect2(obj.position - Vector2(0, 39), Vector2(40, 40))
-			if my_rect.intersects(obj_rect):
-				# Hits obstacle, cannot penetrate
-				expire()
-				return true
-				
-	return false
 
 func expire() -> void:
 	if not active:

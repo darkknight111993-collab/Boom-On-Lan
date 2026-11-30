@@ -11,7 +11,7 @@ func _init() -> void:
 	print("[TEST] Running Airship item logic tests (TV-1..TV-7)...")
 
 	# TV-1: Parse Ship/Airship (id=1)
-	CItemAttrClass.load_data("res://data/item_attr.json")
+	CItemAttrClass.load_data()
 	var airship: Dictionary = CItemAttrClass.get_ship_attr(1)
 	assert(not airship.is_empty(), "TV-1: Ship/Airship (id=1) must exist")
 	assert(airship.get("name") == "Ship/Airship", "TV-1: name mismatch")

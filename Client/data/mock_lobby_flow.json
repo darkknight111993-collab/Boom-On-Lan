@@ -4,10 +4,10 @@
   "accounts": [
     {
       "id": 1,
-      "username": "player1",
-      "password_hash": "admin",
-      "nickname": "BazziPro",
-      "level": 15,
+      "username": "adm",
+      "password_hash": "adm",
+      "nickname": "HungNe",
+      "level": 95,
       "exp": 4250,
       "lucci": 50000,
       "cash": 10000,
@@ -23,13 +23,36 @@
         "mount": "",
         "id_deco": "emote/IDDeco/IDDeco_C001",
         "fanfare": "emote/Fanfare/Fanfare000",
-        "active_item": "Item/ItemNeedle"
+        "active_item": "Item/ItemNeedle",
+        "afterimage_style": 4,
+        "afterimage_speed_boost": true
       },
       "inventory": [
-        { "item_code": "Item/ItemNeedle", "category": "consumable", "quantity": 50 },
-        { "item_code": "Item/ItemShield", "category": "consumable", "quantity": 20 },
-        { "item_code": "Item/ItemFakeHedgehog", "category": "consumable", "quantity": 10 },
-        { "item_code": "Item/ItemSuperHedgehog", "category": "consumable", "quantity": 5 }
+        {
+          "item_code": "Item/ItemNeedle",
+          "category": "consumable",
+          "quantity": 50
+        },
+        {
+          "item_code": "Item/ItemShield",
+          "category": "consumable",
+          "quantity": 20
+        },
+        {
+          "item_code": "Item/ItemFakeHedgehog",
+          "category": "consumable",
+          "quantity": 10
+        },
+        {
+          "item_code": "Item/ItemSuperHedgehog",
+          "category": "consumable",
+          "quantity": 5
+        },
+        {
+          "item_code": "Item/AdvMotionBlur",
+          "category": "passive",
+          "quantity": 1
+        }
       ]
     },
     {
@@ -53,10 +76,16 @@
         "mount": "",
         "id_deco": "emote/IDDeco/IDDeco_C001",
         "fanfare": "emote/Fanfare/Fanfare000",
-        "active_item": "Item/ItemNeedle"
+        "active_item": "Item/ItemNeedle",
+        "afterimage_style": 4,
+        "afterimage_speed_boost": false
       },
       "inventory": [
-        { "item_code": "Item/ItemNeedle", "category": "consumable", "quantity": 30 }
+        {
+          "item_code": "Item/ItemNeedle",
+          "category": "consumable",
+          "quantity": 30
+        }
       ]
     },
     {
@@ -80,11 +109,26 @@
         "mount": "Ship/Airship",
         "id_deco": "emote/IDDeco/IDDeco_C001",
         "fanfare": "emote/Fanfare/Fanfare000",
-        "active_item": "Item/ItemNeedle"
+        "active_item": "Item/ItemNeedle",
+        "afterimage_style": 4,
+        "afterimage_speed_boost": true
       },
       "inventory": [
-        { "item_code": "Item/ItemNeedle", "category": "consumable", "quantity": 99 },
-        { "item_code": "Item/ItemAirship", "category": "consumable", "quantity": 10 }
+        {
+          "item_code": "Item/ItemNeedle",
+          "category": "consumable",
+          "quantity": 99
+        },
+        {
+          "item_code": "Item/ItemAirship",
+          "category": "consumable",
+          "quantity": 10
+        },
+        {
+          "item_code": "Item/AdvMotionBlur",
+          "category": "passive",
+          "quantity": 1
+        }
       ]
     }
   ],
@@ -113,8 +157,21 @@
           "max_level": 999,
           "population": 12,
           "max_population": 200,
-          "allowed_component_ids": [0, 10, 11, 12, 13, 14, 16],
-          "special_component_ids": [18, 19, 20, 27]
+          "allowed_component_ids": [
+            0,
+            10,
+            11,
+            12,
+            13,
+            14,
+            16
+          ],
+          "special_component_ids": [
+            18,
+            19,
+            20,
+            27
+          ]
         },
         {
           "id": "ch_hn_02",
@@ -133,7 +190,9 @@
           "max_level": 999,
           "population": 5,
           "max_population": 200,
-          "allowed_component_ids": [14],
+          "allowed_component_ids": [
+            14
+          ],
           "special_component_ids": []
         },
         {
@@ -154,7 +213,9 @@
           "max_level": 999,
           "population": 8,
           "max_population": 200,
-          "allowed_component_ids": [17],
+          "allowed_component_ids": [
+            17
+          ],
           "special_component_ids": []
         }
       ]
@@ -183,7 +244,9 @@
           "max_level": 999,
           "population": 18,
           "max_population": 200,
-          "allowed_component_ids": [0],
+          "allowed_component_ids": [
+            0
+          ],
           "special_component_ids": []
         },
         {
@@ -203,16 +266,38 @@
           "max_level": 999,
           "population": 9,
           "max_population": 200,
-          "allowed_component_ids": [0],
+          "allowed_component_ids": [
+            0
+          ],
           "special_component_ids": []
         }
       ]
     }
   ],
   "lobby_users": [
-    { "user_id": 1, "nickname": "BazziPro", "level": 15, "channel_id": "ch_td_01", "status": "in_lobby" },
-    { "user_id": 2, "nickname": "DaoMaster", "level": 12, "channel_id": "ch_td_01", "status": "in_room", "room_id": 101 },
-    { "user_id": 3, "nickname": "CrazyPro", "level": 25, "channel_id": "ch_td_01", "status": "in_room", "room_id": 102 }
+    {
+      "user_id": 1,
+      "nickname": "BazziPro",
+      "level": 15,
+      "channel_id": "ch_td_01",
+      "status": "in_lobby"
+    },
+    {
+      "user_id": 2,
+      "nickname": "DaoMaster",
+      "level": 12,
+      "channel_id": "ch_td_01",
+      "status": "in_room",
+      "room_id": 101
+    },
+    {
+      "user_id": 3,
+      "nickname": "CrazyPro",
+      "level": 25,
+      "channel_id": "ch_td_01",
+      "status": "in_room",
+      "room_id": 102
+    }
   ],
   "rooms": [
     {
@@ -253,12 +338,30 @@
           "char_code": "Character/C01",
           "team_color_idx": 5
         },
-        { "slot_idx": 2, "state": "open" },
-        { "slot_idx": 3, "state": "open" },
-        { "slot_idx": 4, "state": "open" },
-        { "slot_idx": 5, "state": "open" },
-        { "slot_idx": 6, "state": "closed" },
-        { "slot_idx": 7, "state": "closed" }
+        {
+          "slot_idx": 2,
+          "state": "open"
+        },
+        {
+          "slot_idx": 3,
+          "state": "open"
+        },
+        {
+          "slot_idx": 4,
+          "state": "open"
+        },
+        {
+          "slot_idx": 5,
+          "state": "open"
+        },
+        {
+          "slot_idx": 6,
+          "state": "closed"
+        },
+        {
+          "slot_idx": 7,
+          "state": "closed"
+        }
       ]
     },
     {
@@ -299,12 +402,30 @@
           "char_code": "Character/C04",
           "team_color_idx": 5
         },
-        { "slot_idx": 2, "state": "open" },
-        { "slot_idx": 3, "state": "open" },
-        { "slot_idx": 4, "state": "closed" },
-        { "slot_idx": 5, "state": "closed" },
-        { "slot_idx": 6, "state": "closed" },
-        { "slot_idx": 7, "state": "closed" }
+        {
+          "slot_idx": 2,
+          "state": "open"
+        },
+        {
+          "slot_idx": 3,
+          "state": "open"
+        },
+        {
+          "slot_idx": 4,
+          "state": "closed"
+        },
+        {
+          "slot_idx": 5,
+          "state": "closed"
+        },
+        {
+          "slot_idx": 6,
+          "state": "closed"
+        },
+        {
+          "slot_idx": 7,
+          "state": "closed"
+        }
       ]
     },
     {
@@ -333,7 +454,10 @@
           "char_code": "Character/C01",
           "team_color_idx": 0
         },
-        { "slot_idx": 1, "state": "open" }
+        {
+          "slot_idx": 1,
+          "state": "open"
+        }
       ]
     }
   ],

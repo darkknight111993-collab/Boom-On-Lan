@@ -42,7 +42,7 @@
    "src": "Slot 0 nick",
    "id": "Slot0Nick",
    "text": "BazziPro",
-   "font_size": 11,
+   "font_size": 12,
    "font_color": "#ffffff"
   },
   {
@@ -87,7 +87,7 @@
    "src": "Slot 1 nick",
    "id": "Slot1Nick",
    "text": "Bot Bazzi",
-   "font_size": 11,
+   "font_size": 12,
    "font_color": "#ffffff"
   },
   {
@@ -133,7 +133,7 @@
    "src": "Slot 2 nick",
    "id": "Slot2Nick",
    "text": "",
-   "font_size": 11,
+   "font_size": 12,
    "font_color": "#ffffff"
   },
   {
@@ -179,7 +179,7 @@
    "src": "Slot 3 nick",
    "id": "Slot3Nick",
    "text": "",
-   "font_size": 11,
+   "font_size": 12,
    "font_color": "#ffffff"
   },
   {
@@ -225,7 +225,7 @@
    "src": "Slot 4 nick",
    "id": "Slot4Nick",
    "text": "",
-   "font_size": 11,
+   "font_size": 12,
    "font_color": "#ffffff"
   },
   {
@@ -271,7 +271,7 @@
    "src": "Slot 5 nick",
    "id": "Slot5Nick",
    "text": "",
-   "font_size": 11,
+   "font_size": 12,
    "font_color": "#ffffff"
   },
   {
@@ -317,7 +317,7 @@
    "src": "Slot 6 nick",
    "id": "Slot6Nick",
    "text": "",
-   "font_size": 11,
+   "font_size": 12,
    "font_color": "#ffffff"
   },
   {
@@ -363,7 +363,7 @@
    "src": "Slot 7 nick",
    "id": "Slot7Nick",
    "text": "",
-   "font_size": 11,
+   "font_size": 12,
    "font_color": "#ffffff"
   },
   {
@@ -539,18 +539,18 @@
   },
   {
    "kind": "button",
-   "x": 484,
+   "x": 486,
    "y": 280,
-   "src": "CPrepareStage (AnalizeTWClient/PrepareStage.ts + GameStage/Room.png + CAStage_1 recesses) team 0",
+   "src": "CPrepareStage dword_E3D5A0 exact team 0 (486,280)",
    "sprite": "Prepare/PRE_SelTeam-Basic00",
    "id": "TeamBtn0",
    "action": "select_team:0"
   },
   {
    "kind": "button",
-   "x": 521,
+   "x": 522,
    "y": 280,
-   "src": "CPrepareStage (AnalizeTWClient/PrepareStage.ts + GameStage/Room.png + CAStage_1 recesses) team 1",
+   "src": "CPrepareStage dword_E3D5A0 exact team 1 (522,280)",
    "sprite": "Prepare/PRE_SelTeam-Basic01",
    "id": "TeamBtn1",
    "action": "select_team:1"
@@ -559,59 +559,59 @@
    "kind": "button",
    "x": 558,
    "y": 280,
-   "src": "CPrepareStage (AnalizeTWClient/PrepareStage.ts + GameStage/Room.png + CAStage_1 recesses) team 2",
+   "src": "CPrepareStage dword_E3D5A0 exact team 2 (558,280)",
    "sprite": "Prepare/PRE_SelTeam-Basic02",
    "id": "TeamBtn2",
    "action": "select_team:2"
   },
   {
    "kind": "button",
-   "x": 595,
+   "x": 594,
    "y": 280,
-   "src": "CPrepareStage (AnalizeTWClient/PrepareStage.ts + GameStage/Room.png + CAStage_1 recesses) team 3",
+   "src": "CPrepareStage dword_E3D5A0 exact team 3 (594,280)",
    "sprite": "Prepare/PRE_SelTeam-Basic03",
    "id": "TeamBtn3",
    "action": "select_team:3"
   },
   {
    "kind": "button",
-   "x": 632,
+   "x": 630,
    "y": 280,
-   "src": "CPrepareStage (AnalizeTWClient/PrepareStage.ts + GameStage/Room.png + CAStage_1 recesses) team 4",
+   "src": "CPrepareStage dword_E3D5A0 exact team 4 (630,280)",
    "sprite": "Prepare/PRE_SelTeam-Basic04",
    "id": "TeamBtn4",
    "action": "select_team:4"
   },
   {
    "kind": "button",
-   "x": 669,
+   "x": 666,
    "y": 280,
-   "src": "CPrepareStage (AnalizeTWClient/PrepareStage.ts + GameStage/Room.png + CAStage_1 recesses) team 5",
+   "src": "CPrepareStage dword_E3D5A0 exact team 5 (666,280)",
    "sprite": "Prepare/PRE_SelTeam-Basic05",
    "id": "TeamBtn5",
    "action": "select_team:5"
   },
   {
    "kind": "button",
-   "x": 706,
+   "x": 702,
    "y": 280,
-   "src": "CPrepareStage (AnalizeTWClient/PrepareStage.ts + GameStage/Room.png + CAStage_1 recesses) team 6",
+   "src": "CPrepareStage dword_E3D5A0 exact team 6 (702,280)",
    "sprite": "Prepare/PRE_SelTeam-Basic06",
    "id": "TeamBtn6",
    "action": "select_team:6"
   },
   {
    "kind": "button",
-   "x": 743,
+   "x": 738,
    "y": 280,
-   "src": "CPrepareStage (AnalizeTWClient/PrepareStage.ts + GameStage/Room.png + CAStage_1 recesses) team 7",
+   "src": "CPrepareStage dword_E3D5A0 exact team 7 (738,280)",
    "sprite": "Prepare/PRE_SelTeam-Basic07",
    "id": "TeamBtn7",
    "action": "select_team:7"
   },
   {
    "kind": "image",
-   "x": 494,
+   "x": 496,
    "y": 272,
    "src": "Team checkmark",
    "id": "TeamCheck",
@@ -633,7 +633,7 @@
    "src": "CAStage_1 map info line 1",
    "id": "MapName",
    "text": "Camp08",
-   "font_size": 11,
+   "font_size": 12,
    "font_color": "#ffffff"
   },
   {
@@ -642,7 +642,7 @@
    "y": 371,
    "src": "CAStage_1 map info line 2",
    "text": "Người: 8",
-   "font_size": 11,
+   "font_size": 12,
    "font_color": "#aaffaa"
   },
   {
@@ -667,7 +667,7 @@
    "y": 525,
    "src": "CPrepareStage (AnalizeTWClient/PrepareStage.ts + GameStage/Room.png + CAStage_1 recesses) exact match (719, 525)",
    "sprite": "Prepare/PRE_Bt_CheckBox",
-   "action": "unsupported"
+   "action": "prepare:toggle_auto_ready"
   },
   {
    "kind": "color_rect",

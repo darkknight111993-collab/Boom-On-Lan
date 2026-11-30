@@ -67,6 +67,27 @@ func on_player_hit_by_flame(_bomber: Node) -> bool:
 func on_player_popped(_bomber: Node) -> bool:
 	return false
 
+func get_death_drop_pct() -> int:
+	# Default death-drop percentage passed to CItemMan::CollectDeathDropItems (0x89C7B1)
+	return 50
+
+func on_pre_match_end_survivor(_bomber: Node) -> bool:
+	# From CGameStage::NotifySurvivorMatchEnd (0x709969, vtable+100): return true to override default survivor finish
+	return false
+
+func check_match_end(players: Array, remaining_ms: int) -> Dictionary:
+	# Default team-based elimination (CA.exe CGameStage::CheckMatchEndAndFinish @ 0x70B57D)
+	var alive_teams: Dictionary = {}
+	for pl in players:
+		if pl != null and bool(pl.alive):
+			alive_teams[int(pl.team_id)] = true
+	if alive_teams.size() <= 1:
+		var w_team: int = int(alive_teams.keys()[0]) if alive_teams.size() == 1 else -1
+		return {"ended": true, "win_team": w_team, "reason": "elimination"}
+	if remaining_ms <= 0:
+		return {"ended": true, "win_team": -1, "reason": "time_over"}
+	return {"ended": false, "win_team": -1, "reason": ""}
+
 func on_match_end(_players: Array, _win_team: int) -> void:
 	pass
 
@@ -76,9 +97,15 @@ static func create_for_mode(mode_id: int, p_stage: Node = null) -> CComponent:
 		MODE_HEDGEHOG:
 			var hc = load("res://scripts/modes/c_hedgehog_component.gd").new(p_stage)
 			return hc
+		MODE_BULA:
+			var bc = load("res://scripts/modes/c_bula_component.gd").new(p_stage)
+			return bc
 		MODE_STAGE_CLEAR, MODE_RPG, MODE_MON_SEASON2, MODE_IAM_BOSS, MODE_WRIGGLE, MODE_RABBIT_CATCH, MODE_ZZOLMAN, MODE_SNOW_BEAR:
 			var mc = load("res://scripts/modes/c_monster_component.gd").new(mode_id, p_stage)
 			return mc
+		MODE_AI_BATTLE, MODE_AI_BATTLE2:
+			var ac = load("res://scripts/modes/c_ai_battle_component.gd").new(mode_id, p_stage)
+			return ac
 		_:
 			var dc = load("res://scripts/modes/c_default_component.gd").new(p_stage)
 			return dc

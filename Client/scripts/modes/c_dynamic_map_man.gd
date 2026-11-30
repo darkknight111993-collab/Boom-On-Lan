@@ -12,7 +12,21 @@ extends RefCounted
 
 const GAME_MODES_PATH := "res://data/game_modes.json"
 const MAP_GROUP_PATH := "res://data/map_group.json"
+const DYNMAP_INFO_PATH := "res://data/fxdynmapinfo.json"
 const CLobbyFlowClass = preload("res://scripts/modes/c_lobby_flow.gd")
+
+# Exact CA.exe sub_586F9B (0x586F9B) group_id -> Effect/StageChange* ObjectTable names
+const STAGE_CHANGE_EFFECTS_DEFAULT: Dictionary = {
+	108: "Effect/StageChangeMonGolem",
+	118: "Effect/StageChangeMonster",
+	124: "Effect/StageChangeSeaChamp",
+	146: "Effect/StageChangeMonSnowBear",
+	248: "Effect/StageChangeMonSeal",
+	249: "Effect/StageChangeMonBig",
+	251: "Effect/StageChangeMonTurtle",
+	252: "Effect/StageChangeMonPen",
+	253: "Effect/StageChangeMonRobot",
+}
 
 # Exact CA.exe sub_6DC035 (this + 120) mode_filter enum (0x6DEE48)
 const MODE_FILTER_DEFAULT: int = 0
@@ -71,17 +85,46 @@ const MODE_NAME_VN_OVERRIDES: Dictionary = {
 var modes: Array = []
 var _modes_by_id: Dictionary = {}
 var map_groups: Dictionary = {} # group_name -> Array[String]
-var _map_meta: Dictionary = {} # map_code -> {group_id, category_type, max_players, ai_restrict, is_random, disabled}
+var _dynmap_catalog: Dictionary = {} # map_code -> reconstructed fxdynmapinfo.json record
+var _map_meta: Dictionary = {} # map_code -> explicit override/filter meta from game_modes.json or register_map_meta()
+var _stage_sequences: Dictionary = {} # root_map_code -> Array[String]
+var _stage_change_effects: Dictionary = {} # group_id (int) -> ObjectTable Effect/StageChange* name
 
-func _init(modes_path: String = GAME_MODES_PATH, groups_path: String = MAP_GROUP_PATH) -> void:
-	load_files(modes_path, groups_path)
+func _init(modes_path: String = GAME_MODES_PATH, groups_path: String = MAP_GROUP_PATH, dynmap_path: String = DYNMAP_INFO_PATH) -> void:
+	load_files(modes_path, groups_path, dynmap_path)
 
-func load_files(modes_path: String = GAME_MODES_PATH, groups_path: String = MAP_GROUP_PATH) -> bool:
+func load_files(modes_path: String = GAME_MODES_PATH, groups_path: String = MAP_GROUP_PATH, dynmap_path: String = DYNMAP_INFO_PATH) -> bool:
 	modes.clear()
 	_modes_by_id.clear()
 	map_groups.clear()
+	_dynmap_catalog.clear()
 	_map_meta.clear()
+	_stage_sequences.clear()
+	_stage_change_effects = STAGE_CHANGE_EFFECTS_DEFAULT.duplicate()
 	var ok: bool = false
+	if dynmap_path != "" and FileAccess.file_exists(dynmap_path):
+		var dp: Variant = JSON.parse_string(FileAccess.get_file_as_string(dynmap_path))
+		if dp is Dictionary:
+			var dd := dp as Dictionary
+			for rec_v in dd.get("maps", []):
+				if rec_v is Dictionary:
+					var rec: Dictionary = rec_v as Dictionary
+					var mc: String = str(rec.get("map_code", ""))
+					if mc != "":
+						_dynmap_catalog[mc] = rec.duplicate(true)
+			var raw_seq: Variant = dd.get("stage_sequences", {})
+			if raw_seq is Dictionary:
+				for rk: String in raw_seq:
+					var arr: Array[String] = []
+					for sc in raw_seq[rk]:
+						arr.append(str(sc))
+					_stage_sequences[rk] = arr
+			var raw_fx: Variant = dd.get("stage_change_effects", {})
+			if raw_fx is Dictionary:
+				for fk: String in raw_fx:
+					if fk.is_valid_int():
+						_stage_change_effects[int(fk)] = str(raw_fx[fk])
+			ok = true
 	if FileAccess.file_exists(modes_path):
 		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(modes_path))
 		if parsed is Dictionary:
@@ -128,6 +171,10 @@ func get_mode_name_vn(mode_id: String) -> String:
 	var info: Dictionary = get_mode_info(k)
 	return str(info.get("name_vn", "Đại Chiến"))
 
+func get_map_group_id(map_code: String) -> int:
+	var rec: Dictionary = get_map_meta(map_code)
+	return int(rec.get("group_id", 0))
+
 func get_map_group(group_name: String) -> Array[String]:
 	var out: Array[String] = []
 	for mc in map_groups.get(group_name, []):
@@ -138,7 +185,47 @@ func register_map_meta(map_code: String, meta: Dictionary) -> void:
 	_map_meta[map_code] = meta.duplicate(true)
 
 func get_map_meta(map_code: String) -> Dictionary:
-	return _map_meta.get(map_code, {})
+	var base: Dictionary = _dynmap_catalog.get(map_code, {})
+	var ovr: Dictionary = _map_meta.get(map_code, {})
+	if ovr.is_empty():
+		return base
+	if base.is_empty():
+		return ovr
+	var merged: Dictionary = base.duplicate(true)
+	for k: String in ovr:
+		merged[k] = ovr[k]
+	return merged
+
+func get_stage_sequence(map_code: String) -> Array[String]:
+	if _stage_sequences.has(map_code):
+		return (_stage_sequences[map_code] as Array[String]).duplicate()
+	var rec: Dictionary = get_map_meta(map_code)
+	var root_code: String = str(rec.get("stage_group", ""))
+	if root_code != "" and _stage_sequences.has(root_code):
+		return (_stage_sequences[root_code] as Array[String]).duplicate()
+	return []
+
+func get_next_stage(map_code: String) -> String:
+	var rec: Dictionary = get_map_meta(map_code)
+	if rec.has("next_stage"):
+		return str(rec.get("next_stage", ""))
+	var seq: Array[String] = get_stage_sequence(map_code)
+	var idx: int = seq.find(map_code)
+	if idx >= 0 and idx + 1 < seq.size():
+		return seq[idx + 1]
+	return ""
+
+func get_stage_index(map_code: String) -> int:
+	var rec: Dictionary = get_map_meta(map_code)
+	if rec.has("stage_index"):
+		return int(rec.get("stage_index", 0))
+	var seq: Array[String] = get_stage_sequence(map_code)
+	var idx: int = seq.find(map_code)
+	return maxi(0, idx)
+
+func get_stage_change_effect(group_id: int) -> String:
+	# Exact CA.exe sub_586F9B (0x586F9B)
+	return str(_stage_change_effects.get(group_id, "Effect/StageChangeMonster"))
 
 static func decode_player_limit_byte(raw_v27: int) -> Dictionary:
 	# Exact CA.exe sub_6E077C (0x6E077C): if (v27 / 10 == 1) { v27 %= 10; v33 = 1; }
@@ -316,10 +403,23 @@ func get_maps(component_id: int, channel_strategy: String = "normal", mode_filte
 		list = themed
 	if _map_meta.is_empty():
 		return list
+	var eff_filter: int = mode_filter
+	if eff_filter == MODE_FILTER_DEFAULT:
+		match component_id:
+			14, 17, 22, 33:
+				eff_filter = MODE_FILTER_MONSTER
+			19:
+				eff_filter = MODE_FILTER_CAPTAIN_ZZOLMAN
+			20:
+				eff_filter = MODE_FILTER_TIMEBOMB_SNOWBALL
+			27:
+				eff_filter = MODE_FILTER_IAM_BOSS
+			28, 29:
+				eff_filter = MODE_FILTER_SPECIAL_HIDDEN
 	var filtered: Array[String] = []
 	for mc: String in list:
 		var rec: Dictionary = _map_meta.get(mc, {})
-		if rec.is_empty() or is_map_selectable(rec, component_id, mode_filter, show_all):
+		if rec.is_empty() or is_map_selectable(rec, component_id, eff_filter, show_all):
 			filtered.append(mc)
 	return filtered
 

@@ -32,7 +32,7 @@ func setup(start_pos: Vector2, p_angle_deg: float, p_speed: float = 5.0, p_max_l
 	var px_per_sec := clampf(p_speed * 36.0, 60.0, 360.0)
 	velocity = Vector2(cos(rad), sin(rad)) * px_per_sec
 	sprite_path = resolve_missile_sprite_path(p_type, p_angle_deg)
-	z_index = 15
+	z_index = CGameObject.Z_AIRBORNE_BASE + 10
 	if _sp == null:
 		_sp = Sprite2D.new()
 		_sp.centered = false
@@ -53,7 +53,32 @@ func _update_frame() -> void:
 		_sp.texture = f["texture"]
 		_sp.position = -f["offset"]
 
-func step_missile(delta: float, players: Array) -> bool:
+static func get_hitbox_spec(p_type: int) -> Rect2:
+	# Exact CA.exe sub_6D8346 -> sub_57A39F(ox, oy, w, h) per missiletype (0..6)
+	var t := clampi(p_type, 0, 6)
+	if t <= 1:
+		return Rect2(9.0, 5.0, 17.0, 17.0)
+	if t == 2:
+		return Rect2(10.0, -5.0, 20.0, 10.0)
+	if t <= 4:
+		return Rect2(10.0, -42.0, 35.0, 35.0)
+	if t == 5:
+		return Rect2(8.0, 6.0, 8.0, 8.0)
+	return Rect2(-2.0, -50.0, 35.0, 35.0)
+
+func get_hitbox_rect() -> Rect2:
+	var spec := get_hitbox_spec(missile_type)
+	return Rect2(position + spec.position, spec.size)
+
+func step_missile(
+	delta: float,
+	players: Array,
+	map_origin: Vector2 = Vector2.ZERO,
+	grid_cols: int = 0,
+	grid_rows: int = 0,
+	tile_blocked_cb: Callable = Callable(),
+	flame_check_cb: Callable = Callable()
+) -> bool:
 	if not active:
 		return false
 	var dp := velocity * delta
@@ -62,6 +87,29 @@ func step_missile(delta: float, players: Array) -> bool:
 	_anim_t += delta
 	_update_frame()
 
+	# Map bounds check (CA.exe sub_57AFBF: 0 <= cx <= 40*cols && 0 <= cy <= 40*rows + 39)
+	if grid_cols > 0 and grid_rows > 0:
+		var local_pos := position - map_origin
+		if local_pos.x < 0.0 or local_pos.x > 40.0 * float(grid_cols) or local_pos.y < 0.0 or local_pos.y > 40.0 * float(grid_rows) + 39.0:
+			active = false
+			return false
+
+	# Solid/box tile collision (CA.exe sub_57B0EB -> sub_72C18E(map, row, col, 1, 1); inclusive max bound)
+	if tile_blocked_cb.is_valid():
+		var hb := get_hitbox_rect()
+		var min_local := hb.position - map_origin
+		var max_local := (hb.position + hb.size - Vector2.ONE) - map_origin
+		var min_gx := int(floor(min_local.x / 40.0))
+		var max_gx := int(floor(max_local.x / 40.0))
+		var min_gy := int(floor(min_local.y / 40.0))
+		var max_gy := int(floor(max_local.y / 40.0))
+		for gy in range(min_gy, max_gy + 1):
+			for gx in range(min_gx, max_gx + 1):
+				if bool(tile_blocked_cb.call(gx, gy)):
+					active = false
+					return false
+
+	# Bomber collision (CA.exe sub_57BCFF)
 	for p in players:
 		if not is_instance_valid(p) or not p.get("alive") or p.get("in_bubble"):
 			continue
@@ -69,6 +117,14 @@ func step_missile(delta: float, players: Array) -> bool:
 		if position.distance_to(p_center) < 24.0:
 			if p.has_method("trap_in_bubble"):
 				p.trap_in_bubble()
+			active = false
+			return false
+
+	# Active flame collision (CA.exe sub_57B196)
+	if flame_check_cb.is_valid():
+		var lp := position - map_origin
+		var c := Vector2i(int(floor(lp.x / 40.0)), int(floor(lp.y / 40.0)))
+		if bool(flame_check_cb.call(c)):
 			active = false
 			return false
 

@@ -1,0 +1,17 @@
+[remap]
+
+importer="font_data_bmfont"
+type="FontFile"
+uid="uid://du4b4eba4txu3"
+path="res://.godot/imported/cxuni.fnt-606eae9e8cb2a9e9490783c46e5a19ac.fontdata"
+
+[deps]
+
+source_file="res://fonts/cxuni.fnt"
+dest_files=["res://.godot/imported/cxuni.fnt-606eae9e8cb2a9e9490783c46e5a19ac.fontdata"]
+
+[params]
+
+fallbacks=[]
+compress=true
+scaling_mode=2

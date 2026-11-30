@@ -27,6 +27,7 @@ var grid_cols: int = 15
 var grid_rows: int = 13
 
 var dir: int = 0
+var allow_random_turns: bool = true
 var alive: bool = true
 var action: String = "walk"
 var anim_tick: int = 0
@@ -94,6 +95,7 @@ func _resolve_sprite_path(act: String, d_name: String) -> String:
 	return selected
 
 func _update_visuals() -> void:
+	z_index = calc_dynamic_z(position.y - map_origin.y, Z_SUB_BUCKET0)
 	if sp_visual == null:
 		return
 	var sdb: Object = _get_sprite_db()
@@ -120,6 +122,57 @@ func _update_visuals() -> void:
 		sp_visual.position = -f.offset
 	else:
 		sp_visual.visible = false
+
+## Pure CA.exe CMovable::MoveSimple (0x95199B): 40x40 rectFeet [x, x+39] x [y-39, y] flush clamp.
+## dir_mon: 0=Down, 1=Up, 2=Left, 3=Right.
+static func clamp_move_simple(local_pos: Vector2, dir_mon: int, step: float, cols: int, rows: int, is_cell_blocked: Callable) -> Dictionary:
+	var x: float = local_pos.x
+	var y: float = local_pos.y
+	var left: float = x
+	var top: float = y - 39.0
+	var right: float = x + 39.0
+	var bottom: float = y
+	var col0: int = int(floor(left / float(CELL_SIZE)))
+	var row0: int = int(floor(top / float(CELL_SIZE)))
+	var col1: int = int(floor(right / float(CELL_SIZE)))
+	var row1: int = int(floor(bottom / float(CELL_SIZE)))
+	var max_x: float = float(cols * CELL_SIZE - 1)
+	var max_y: float = float(rows * CELL_SIZE - 1)
+	var clamped: bool = false
+	match dir_mon:
+		2: # Left
+			left = maxf(0.0, left - step)
+			var ec0: int = int(floor(left / float(CELL_SIZE)))
+			if ec0 != col0 and is_cell_blocked.is_valid():
+				if is_cell_blocked.call(ec0, row0) or is_cell_blocked.call(ec0, row1):
+					left = float(col0 * CELL_SIZE)
+					clamped = true
+			return {"pos": Vector2(left, y), "blocked": clamped or left == x}
+		1: # Up
+			top = maxf(0.0, top - step)
+			var er0: int = int(floor(top / float(CELL_SIZE)))
+			if er0 != row0 and is_cell_blocked.is_valid():
+				if is_cell_blocked.call(col0, er0) or is_cell_blocked.call(col1, er0):
+					top = float(row0 * CELL_SIZE)
+					clamped = true
+			return {"pos": Vector2(x, top + 39.0), "blocked": clamped or (top + 39.0) == y}
+		3: # Right
+			right = minf(max_x, right + step)
+			var ec1: int = int(floor(right / float(CELL_SIZE)))
+			if ec1 != col1 and is_cell_blocked.is_valid():
+				if is_cell_blocked.call(ec1, row0) or is_cell_blocked.call(ec1, row1):
+					right = float(col1 * CELL_SIZE + 39)
+					clamped = true
+			return {"pos": Vector2(right - 39.0, y), "blocked": clamped or (right - 39.0) == x}
+		0: # Down
+			bottom = minf(max_y, bottom + step)
+			var er1: int = int(floor(bottom / float(CELL_SIZE)))
+			if er1 != row1 and is_cell_blocked.is_valid():
+				if is_cell_blocked.call(col0, er1) or is_cell_blocked.call(col1, er1):
+					bottom = float(row1 * CELL_SIZE + 39)
+					clamped = true
+			return {"pos": Vector2(x, bottom), "blocked": clamped or bottom == y}
+	return {"pos": local_pos, "blocked": false}
 
 func step_ai(delta: float, is_cell_blocked: Callable) -> void:
 	if not alive:
@@ -152,8 +205,8 @@ func step_ai(delta: float, is_cell_blocked: Callable) -> void:
 	elif dir == 2 or dir == 3:
 		target_pos.y = move_toward(position.y, anchor_curr.y, step)
 
-	# Intersection turn check when crossing near tile center
-	if is_cell_blocked.is_valid() and absf(position.x - anchor_curr.x) <= step + 1.5 and absf(position.y - anchor_curr.y) <= step + 1.5:
+	# Intersection turn check when crossing near tile center (disabled for script/CPatternHandler-driven CGOBossMon)
+	if allow_random_turns and is_cell_blocked.is_valid() and absf(position.x - anchor_curr.x) <= step + 1.5 and absf(position.y - anchor_curr.y) <= step + 1.5:
 		var ortho_dirs: Array[int] = []
 		if dir == 0 or dir == 1:
 			ortho_dirs.append_array([2, 3])
@@ -176,24 +229,17 @@ func step_ai(delta: float, is_cell_blocked: Callable) -> void:
 			else:
 				target_pos.y = anchor_curr.y
 
-	var next_col := cur_col + int(move_vec.x)
-	var next_row := cur_row + int(move_vec.y)
-
-	var blocked := false
-	if is_cell_blocked.is_valid():
-		if next_col < 0 or next_col >= grid_cols or next_row < 0 or next_row >= grid_rows:
-			blocked = true
-		elif is_cell_blocked.call(next_col, next_row):
-			if dir == 0 and target_pos.y > anchor_curr.y:
-				blocked = true
-			elif dir == 1 and target_pos.y < anchor_curr.y:
-				blocked = true
-			elif dir == 2 and target_pos.x < anchor_curr.x:
-				blocked = true
-			elif dir == 3 and target_pos.x > anchor_curr.x:
-				blocked = true
+	# Exact CA.exe CMovable::MoveSimple (0x95199B): 40x40 rectFeet flush clamp against blocked cells
+	var aligned_local: Vector2 = Vector2(
+		target_pos.x - map_origin.x if (dir == 0 or dir == 1) else position.x - map_origin.x,
+		target_pos.y - map_origin.y if (dir == 2 or dir == 3) else position.y - map_origin.y
+	)
+	var move_res: Dictionary = clamp_move_simple(aligned_local, dir, step, grid_cols, grid_rows, is_cell_blocked)
+	var blocked: bool = bool(move_res["blocked"])
+	var moved_pos: Vector2 = map_origin + (move_res["pos"] as Vector2)
 
 	if blocked:
+		position = moved_pos
 		# Choose an open direction, prioritizing new/orthogonal paths over direct reversal
 		var opposite_dirs := [1, 0, 3, 2] # 0:Down<->1:Up, 2:Left<->3:Right
 		var rev_dir: int = opposite_dirs[dir]
@@ -217,7 +263,7 @@ func step_ai(delta: float, is_cell_blocked: Callable) -> void:
 		elif reverse_open:
 			dir = rev_dir
 	else:
-		position = target_pos
+		position = moved_pos
 
 	# Recalculate cell
 	var nc := int(round((position.x - map_origin.x) / float(CELL_SIZE)))

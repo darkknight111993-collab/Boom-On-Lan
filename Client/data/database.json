@@ -12,7 +12,11 @@
       "wins": 32,
       "losses": 14,
       "draws": 5,
-      "selected_char": "Character/C00"
+      "selected_char": "Character/C00",
+      "equipped": {
+        "afterimage_style": 4,
+        "afterimage_speed_boost": true
+      }
     },
     {
       "id": 2,
@@ -26,7 +30,11 @@
       "wins": 20,
       "losses": 8,
       "draws": 2,
-      "selected_char": "Character/C01"
+      "selected_char": "Character/C01",
+      "equipped": {
+        "afterimage_style": 4,
+        "afterimage_speed_boost": false
+      }
     },
     {
       "id": 3,
@@ -40,7 +48,11 @@
       "wins": 88,
       "losses": 12,
       "draws": 7,
-      "selected_char": "Character/C00"
+      "selected_char": "Character/C00",
+      "equipped": {
+        "afterimage_style": 4,
+        "afterimage_speed_boost": true
+      }
     }
   ],
   "inventory": [],

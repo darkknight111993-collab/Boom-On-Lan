@@ -8,6 +8,7 @@ extends Control
 signal dialog_closed
 
 const CGOShopBomberClass = preload("res://scripts/objects/cgo_shop_bomber.gd")
+const CGameSlotClass = preload("res://scripts/ui/c_game_slot.gd")
 const CShopItemManClass = preload("res://scripts/modes/c_shop_item_man.gd")
 const CUserInventoryManClass = preload("res://scripts/modes/c_user_inventory_man.gd")
 
@@ -125,8 +126,13 @@ func _build_ui() -> void:
 	preview_bg.add_theme_stylebox_override("panel", psb)
 	_panel.add_child(preview_bg)
 
+	var preview_slot := CGameSlotClass.new()
+	preview_slot.name = "MyPagePreviewSlot"
+	preview_slot.set_slot_pos(Vector2(56.0, 22.0))
+	preview_slot.set_nickname(Session.nickname if Session.nickname != "" else "Player")
+	preview_bg.add_child(preview_slot)
 	_preview_bomber = CGOShopBomberClass.new()
-	preview_bg.add_child(_preview_bomber)
+	preview_slot.attach_live_bomber(_preview_bomber)
 
 	var eq_hdr := Label.new()
 	eq_hdr.text = "ĐANG TRANG BỊ"
@@ -356,7 +362,7 @@ func _refresh_preview() -> void:
 	var sess: Node = _get_autoload("Session")
 	if sess != null:
 		team_col = sess.call("get_team_color", int(sess.get("team_color_idx")))
-	_preview_bomber.setup_preview(char_code, team_col, _inv.equipped_cosmetics, Vector2(56.0, 132.0))
+	_preview_bomber.setup_preview(char_code, team_col, _inv.equipped_cosmetics, CGameSlotClass.get_character_foot_offset(false))
 	if is_instance_valid(_preview_bomber._preview_bomb_sprite) and _preview_bomber._preview_bomb_sprite.visible:
 		_preview_bomber._preview_bomb_sprite.position.x = 68.0
 

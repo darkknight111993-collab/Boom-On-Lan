@@ -122,6 +122,7 @@ func _ready() -> void:
 			NetworkManager.room_updated.connect(_on_network_room_updated)
 
 func _set_login_2p(enabled: bool) -> void:
+	# Exact coordinates from CLoginStage::UpdateLayout (0x850DEA) & OnRender (0x84F9AE)
 	_is_2p = enabled
 	var tbl := $log_table as TextureRect
 	var f := SpriteDB.get_frame("LoginStage/LO_LogTable01" if enabled else "LoginStage/LO_LogTable00", 0)
@@ -129,7 +130,7 @@ func _set_login_2p(enabled: bool) -> void:
 		tbl.texture = f.texture
 		tbl.custom_minimum_size = f.size
 		tbl.reset_size()
-	tbl.position = Vector2(143, 413) if enabled else Vector2(188, 413)
+	tbl.position = Vector2(142, 411) if enabled else Vector2(188, 411)
 
 	# Both 1P and 2P tab buttons remain visible simultaneously.
 	# The active tab is disabled (selected), the other tab is enabled (clickable).
@@ -140,23 +141,23 @@ func _set_login_2p(enabled: bool) -> void:
 	b1.disabled = not enabled
 	b2.disabled = enabled
 	if enabled:
-		b1.position = Vector2(151, 437)
-		b2.position = Vector2(572, 437)
+		b1.position = Vector2(149, 435)
+		b2.position = Vector2(574, 435)
 	else:
-		b1.position = Vector2(196, 437)
-		b2.position = Vector2(529, 437)
+		b1.position = Vector2(194, 435)
+		b2.position = Vector2(529, 435)
 
 	var u1 := $user_id as LineEdit
 	var p1 := $password as LineEdit
 	var u2 := $user2_id as LineEdit
 	var p2 := $password2 as LineEdit
 	if enabled:
-		u1.position = Vector2(358, 463)
-		p1.position = Vector2(358, 488)
+		u1.position = Vector2(363, 466)
+		p1.position = Vector2(363, 491)
 		u1.size = Vector2(88, 19)
 		p1.size = Vector2(88, 19)
-		u2.position = Vector2(451, 463)
-		p2.position = Vector2(451, 488)
+		u2.position = Vector2(456, 466)
+		p2.position = Vector2(456, 491)
 		u2.size = Vector2(88, 19)
 		p2.size = Vector2(88, 19)
 		u2.visible = true
@@ -165,10 +166,10 @@ func _set_login_2p(enabled: bool) -> void:
 			u2.text = "player2"
 			p2.text = "123"
 	else:
-		u1.position = Vector2(403, 463)
-		p1.position = Vector2(403, 488)
-		u1.size = Vector2(91, 19)
-		p1.size = Vector2(91, 19)
+		u1.position = Vector2(408, 466)
+		p1.position = Vector2(408, 491)
+		u1.size = Vector2(88, 19)
+		p1.size = Vector2(88, 19)
 		u2.visible = false
 		p2.visible = false
 	_refresh_login()
@@ -454,10 +455,13 @@ func _init_prepare_slot_controls() -> void:
 		var s_idx: int = slot_i
 		btn.pressed.connect(func() -> void:
 			AudioManager.play_sfx("Bt_c_Click")
-			Session.toggle_room_slot_state(s_idx)
-			_update_room_slots()
+			_on_prepare_slot_clicked(s_idx)
 		)
 		add_child(btn)
+	_update_room_slots()
+
+func _on_prepare_slot_clicked(slot_idx: int) -> void:
+	Session.toggle_room_slot_state(slot_idx)
 	_update_room_slots()
 
 func on_action(action: String) -> void:
@@ -866,13 +870,38 @@ func _refresh_lobby_rooms() -> void:
 		if count_lbl: count_lbl.text = "%d/%d" % [flow.get_occupied_count(r), int(r.get("max_players", 8))]
 
 func _unhandled_key_input(ev: InputEvent) -> void:
-	if not ev.is_pressed():
+	if not (ev is InputEventKey) or not ev.is_pressed():
 		return
-	var code := (ev as InputEventKey).keycode
+	var kev := ev as InputEventKey
+	var code := kev.keycode
 	if code == KEY_ESCAPE and dialogs.has_open():
 		dialogs.close_top()
 		get_viewport().set_input_as_handled()
 		return
+	if screen == "login" and not kev.is_echo() and not dialogs.has_open():
+		# From CLoginStage::OnKeyDown (0x8517E0): Enter submits when valid; Up/Down cycles focus
+		if code == KEY_ENTER or code == KEY_KP_ENTER:
+			var btn_ok := get_node_or_null("btn_login") as TextureButton
+			if btn_ok != null and not btn_ok.disabled:
+				get_viewport().set_input_as_handled()
+				on_action("login")
+			return
+		elif code == KEY_UP or code == KEY_DOWN:
+			var fields: Array[LineEdit] = [$user_id as LineEdit, $password as LineEdit]
+			if _is_2p:
+				fields.append($user2_id as LineEdit)
+				fields.append($password2 as LineEdit)
+			var cur_idx: int = -1
+			for i in range(fields.size()):
+				if fields[i] != null and fields[i].has_focus():
+					cur_idx = i
+					break
+			var step: int = -1 if code == KEY_UP else 1
+			var next_idx: int = posmod((cur_idx + step) if cur_idx >= 0 else 0, fields.size())
+			if fields[next_idx] != null:
+				fields[next_idx].grab_focus()
+				get_viewport().set_input_as_handled()
+			return
 	if code == KEY_F1:
 		dialogs.open("tutorial")
 		return

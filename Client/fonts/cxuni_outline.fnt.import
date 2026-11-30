@@ -1,0 +1,17 @@
+[remap]
+
+importer="font_data_bmfont"
+type="FontFile"
+uid="uid://d0ny1lgs6k8tc"
+path="res://.godot/imported/cxuni_outline.fnt-1843152e35071c3f27ad313bdcb847e5.fontdata"
+
+[deps]
+
+source_file="res://fonts/cxuni_outline.fnt"
+dest_files=["res://.godot/imported/cxuni_outline.fnt-1843152e35071c3f27ad313bdcb847e5.fontdata"]
+
+[params]
+
+fallbacks=[]
+compress=true
+scaling_mode=2

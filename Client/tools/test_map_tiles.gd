@@ -12,8 +12,8 @@ const CGOTilePassableClass = preload("res://scripts/objects/cgo_tile_passable.gd
 func _init() -> void:
 	print("[TEST] Running Map Tile Class Hierarchy tests (TV-T1..TV-T5)...")
 
-	# TV-T1: CTileInfo parsing from tile_info.json (0x977FFB)
-	assert(CTileInfoClass.get_count() > 3000, "TV-T1: Must load 3,000+ tiles from tile_info.json")
+	# TV-T1: CTileInfo parsing from TileInfoList/data.xml (0x97818D -> 0x977FFB)
+	assert(CTileInfoClass.get_count() == 3369, "TV-T1: Must load all 3,369 tiles from TileInfoList/data.xml (got %d)" % CTileInfoClass.get_count())
 	var box_orange: CTileInfoClass = CTileInfoClass.get_info("Tile00_Box/BoxOrange")
 	assert(box_orange != null and box_orange.tile_type == 2 and box_orange.hp == 1 and not box_orange.is_movable and not box_orange.explode_on_break, "TV-T1: BoxOrange mismatch")
 	var strong1: CTileInfoClass = CTileInfoClass.get_info("Tile16_Box/StrongBox01")
@@ -182,6 +182,206 @@ func _init() -> void:
 	assert(bomber._placed_trap_cell == Vector2i(-1, -1), "TV-T10: Self-trap immunity clears on leaving cell (0x5A6244)")
 	bomber.free()
 	print("  [PASS] TV-T10: CGOTileGround ground traps (Banana/Bond/Mine/Pushpin) & slide-until-obstacle verified")
+
+	# TV-ST1: Static 4-face spikes (Tile16_Static/PinPillar01..05 b[20..23]) & no garbage false-positives
+	var pp1: CTileInfo = CTileInfoClass.get_info("Tile16_Static/PinPillar01")
+	var pp2: CTileInfo = CTileInfoClass.get_info("Tile16_Static/PinPillar02")
+	var pp3: CTileInfo = CTileInfoClass.get_info("Tile16_Static/PinPillar03")
+	var pp4: CTileInfo = CTileInfoClass.get_info("Tile16_Static/PinPillar04")
+	var pp5: CTileInfo = CTileInfoClass.get_info("Tile16_Static/PinPillar05")
+	var sq_box: CTileInfo = CTileInfoClass.get_info("TileSquare/02Box_Box00")
+	var temple08: CTileInfo = CTileInfoClass.get_info("Tile23_Static/Temple08")
+	assert(pp1 != null and pp1.spike_dir_mask == 0x0F, "TV-ST1: PinPillar01 (4 faces) == 0x0F")
+	assert(pp2 != null and pp2.spike_dir_mask == 0x08 and CTileInfoClass.has_spike_for_dir(pp2.spike_dir_mask, 1) and not CTileInfoClass.has_spike_for_dir(pp2.spike_dir_mask, 3), "TV-ST1: PinPillar02 (Pin pillar_down) triggers on Up kick (dir=1)")
+	assert(pp3 != null and pp3.spike_dir_mask == 0x01 and CTileInfoClass.has_spike_for_dir(pp3.spike_dir_mask, 2), "TV-ST1: PinPillar03 (Pin pillar_left) triggers on Right kick (dir=2)")
+	assert(pp4 != null and pp4.spike_dir_mask == 0x04 and CTileInfoClass.has_spike_for_dir(pp4.spike_dir_mask, 0), "TV-ST1: PinPillar04 (Pin pillar_right) triggers on Left kick (dir=0)")
+	assert(pp5 != null and pp5.spike_dir_mask == 0x02 and CTileInfoClass.has_spike_for_dir(pp5.spike_dir_mask, 3), "TV-ST1: PinPillar05 (Pin pillar_up) triggers on Down kick (dir=3)")
+	assert(sq_box != null and sq_box.spike_dir_mask == 0, "TV-ST1: TileSquare/02Box_Box00 ignores uninitialized padding")
+	assert(temple08 != null and temple08.spike_dir_mask == 0x04, "TV-ST1: Tile23_Static/Temple08 (b[20]==1) has Right face spike 0x04 per 0x73673A..0x7367E4")
+	var pp_tile := CGOTileStaticClass.new()
+	pp_tile.tile_info = pp1
+	assert(pp_tile.get_spike_dir_mask() == 0x0F, "TV-ST1: CGOTileStatic returns spike_dir_mask from CTileInfo")
+	pp_tile.free()
+	print("  [PASS] TV-ST1: CGOTileStatic PinPillar01..05 4-face spikes verified")
+
+	# TV-T11: Tile33 SnowBallFight lookup (0x723F4A) & bounce/mirror/explode switch (0x44D47D)
+	assert(CTileInfoClass.get_tile33_code("Tile33_Passble/Pass_Up") == CTileInfoClass.TILE33_PASS_UP, "TV-T11: Pass_Up=1")
+	assert(CTileInfoClass.get_tile33_code("Tile33_Passble/Pass_Down") == CTileInfoClass.TILE33_PASS_DOWN, "TV-T11: Pass_Down=2")
+	assert(CTileInfoClass.get_tile33_code("Tile33_Passble/Pass_Left") == CTileInfoClass.TILE33_PASS_LEFT, "TV-T11: Pass_Left=3")
+	assert(CTileInfoClass.get_tile33_code("Tile33_Passble/Pass_Right") == CTileInfoClass.TILE33_PASS_RIGHT, "TV-T11: Pass_Right=4")
+	assert(CTileInfoClass.get_tile33_code("Tile33_Static/TurnBlock_RT") == CTileInfoClass.TILE33_TURN_BLOCK_RT, "TV-T11: TurnBlock_RT=5")
+	assert(CTileInfoClass.get_tile33_code("Tile33_Static/TurnBlock_LT") == CTileInfoClass.TILE33_TURN_BLOCK_LT, "TV-T11: TurnBlock_LT=6")
+	assert(CTileInfoClass.get_tile33_code("Tile33_Static/TurnBlock_RB") == CTileInfoClass.TILE33_TURN_BLOCK_RB, "TV-T11: TurnBlock_RB=7")
+	assert(CTileInfoClass.get_tile33_code("Tile33_Static/TurnBlock_LB") == CTileInfoClass.TILE33_TURN_BLOCK_LB, "TV-T11: TurnBlock_LB=8")
+	assert(CTileInfoClass.get_tile33_code("Tile33_Passble/SnowBoom") == CTileInfoClass.TILE33_SNOW_BOOM, "TV-T11: SnowBoom=9")
+	assert(CTileInfoClass.get_tile33_code("Tile33_Passble/SnowBoom2") == CTileInfoClass.TILE33_SNOW_BOOM, "TV-T11: SnowBoom2=9")
+	assert(CTileInfoClass.get_tile33_code("Tile33_Box/TurnBox_RT") == CTileInfoClass.TILE33_TURN_BOX_RT and CTileInfoClass.is_tile33_turn_box(CTileInfoClass.TILE33_TURN_BOX_RT), "TV-T11: TurnBox_RT=10")
+	assert(CTileInfoClass.get_tile33_code("Tile33_Box/TurnBox_LT") == CTileInfoClass.TILE33_TURN_BOX_LT, "TV-T11: TurnBox_LT=11")
+	assert(CTileInfoClass.get_tile33_code("Tile33_Box/TurnBox_RB") == CTileInfoClass.TILE33_TURN_BOX_RB, "TV-T11: TurnBox_RB=12")
+	assert(CTileInfoClass.get_tile33_code("Tile33_Box/TurnBox_LB") == CTileInfoClass.TILE33_TURN_BOX_LB, "TV-T11: TurnBox_LB=13")
+	assert(CTileInfoClass.get_tile33_code("Tile00_Box/BoxOrange") == CTileInfoClass.TILE33_NONE, "TV-T11: non-Tile33=0")
+	var r_up: Dictionary = CTileInfoClass.resolve_tile33_hit(CTileInfoClass.TILE33_PASS_UP, 0, 0)
+	assert(r_up.action == "redirect" and int(r_up.new_dir) == 1, "TV-T11: Pass_Up redirects to Up(1)")
+	var r_rt_r: Dictionary = CTileInfoClass.resolve_tile33_hit(CTileInfoClass.TILE33_TURN_BOX_RT, 2, 1)
+	assert(r_rt_r.action == "redirect" and int(r_rt_r.new_dir) == 3, "TV-T11: TurnBox_RT Right(2)->Down(3)")
+	var r_rt_u: Dictionary = CTileInfoClass.resolve_tile33_hit(CTileInfoClass.TILE33_TURN_BLOCK_RT, 1, 1)
+	assert(r_rt_u.action == "redirect" and int(r_rt_u.new_dir) == 0, "TV-T11: TurnBlock_RT Up(1)->Left(0)")
+	var r_rt_bad: Dictionary = CTileInfoClass.resolve_tile33_hit(CTileInfoClass.TILE33_TURN_BLOCK_RT, 0, 1)
+	assert(r_rt_bad.action == "stop", "TV-T11: TurnBlock_RT invalid dir Left(0) stops")
+	var r_lt_l: Dictionary = CTileInfoClass.resolve_tile33_hit(CTileInfoClass.TILE33_TURN_BOX_LT, 0, 1)
+	assert(r_lt_l.action == "redirect" and int(r_lt_l.new_dir) == 3, "TV-T11: TurnBox_LT Left(0)->Down(3)")
+	var r_rb_d: Dictionary = CTileInfoClass.resolve_tile33_hit(CTileInfoClass.TILE33_TURN_BOX_RB, 3, 1)
+	assert(r_rb_d.action == "redirect" and int(r_rb_d.new_dir) == 0, "TV-T11: TurnBox_RB Down(3)->Left(0)")
+	var r_lb_d: Dictionary = CTileInfoClass.resolve_tile33_hit(CTileInfoClass.TILE33_TURN_BOX_LB, 3, 1)
+	assert(r_lb_d.action == "redirect" and int(r_lb_d.new_dir) == 2, "TV-T11: TurnBox_LB Down(3)->Right(2)")
+	var r_boom: Dictionary = CTileInfoClass.resolve_tile33_hit(CTileInfoClass.TILE33_SNOW_BOOM, 2, 2)
+	assert(r_boom.action == "explode" and int(r_boom.sfx_id) == 521, "TV-T11: SnowBoom explodes with SFX 521")
+	var r_cap: Dictionary = CTileInfoClass.resolve_tile33_hit(CTileInfoClass.TILE33_PASS_RIGHT, 0, 7)
+	assert(r_cap.action == "stop", "TV-T11: >6 bounces stops slide (0x44d788)")
+	# End-to-end runtime slide on CGOBomber: Right(3) hits TurnBox_RT at (2,1) -> redirects Down(0) -> enters SnowBoom at (1,2) -> explodes SFX 521
+	var sb_bomber := CGOBomberClass.new()
+	sb_bomber.setup(0, "P1", "Character/C00", 1, 1, Color.RED)
+	sb_bomber.start_ticks = 0
+	var t33_events: Array[Dictionary] = []
+	sb_bomber.tile33_bounce.connect(func(_p: Node, hc: Vector2i, act: String, sfx: int) -> void:
+		t33_events.append({"cell": hc, "action": act, "sfx": sfx})
+	)
+	var t33_grid := {
+		Vector2i(2, 1): CTileInfoClass.TILE33_TURN_BOX_RT,
+		Vector2i(1, 2): CTileInfoClass.TILE33_SNOW_BOOM,
+	}
+	var turn_wall_x: float = sb_bomber.position.x + 15.0
+	sb_bomber.start_slide(3, 0, func(pos: Vector2, _pid: int) -> bool: return pos.x <= turn_wall_x, func(c: Vector2i) -> int: return int(t33_grid.get(c, 0)))
+	for _i in range(12):
+		sb_bomber._on_tick()
+	assert(t33_events.size() == 2, "TV-T11: Expected 2 Tile33 events (redirect + explode), got %s" % str(t33_events))
+	assert(t33_events[0].action == "redirect" and t33_events[0].cell == Vector2i(2, 1) and int(t33_events[0].sfx) == 523, "TV-T11: TurnBox_RT redirect + SnowDust SFX 523")
+	assert(t33_events[1].action == "explode" and t33_events[1].cell == Vector2i(1, 2) and int(t33_events[1].sfx) == 521, "TV-T11: SnowBoom explode + SFX 521")
+	assert(sb_bomber.slide_ticks == 0 and sb_bomber.slide_bounces == 1, "TV-T11: Slide stopped after SnowBoom with 1 bounce")
+	sb_bomber.free()
+	print("  [PASS] TV-T11: Tile33 SnowBallFight lookup, runtime slide mirror & SnowBoom explode verified (0x723F4A / 0x44D47D / 0x585D54)")
+
+	# TV-T12: End-to-end bomb kick/slide & throw into PinTile01 (b[18]==1) & PinPillar01 (0x5BE35F / 0x7299A8)
+	const CMapActionBombClass = preload("res://scripts/objects/c_map_action_bomb.gd")
+	const CGOBombClass = preload("res://scripts/objects/cgo_bomb.gd")
+	var mab := CMapActionBombClass.new()
+	mab.tile_check_callback = func(c: Vector2i) -> int:
+		return 1 if c == Vector2i(7, 2) else 0 # PinPillar01 at (7, 2)
+	mab.pin_tile_callback = func(c: Vector2i) -> bool:
+		return c == Vector2i(4, 2) # PinTile01 at (4, 2)
+	# 1. Kick Right from (2, 2) stops right ON PinTile01 at (4, 2) (never overshoots)
+	var kick_pin_target: Vector2i = mab.trace_kick_target(2, 2, Vector2i(1, 0))
+	assert(kick_pin_target == Vector2i(4, 2), "TV-T12: Kick must stop ON PinTile01 (4, 2), got %s" % str(kick_pin_target))
+	var b_pin := CGOBombClass.new()
+	b_pin.set_cell(2, 2)
+	var pin_exploded_cells: Array[Vector2i] = []
+	b_pin.cell_changed.connect(func(_old_c: Vector2i, new_c: Vector2i) -> void:
+		if new_c == Vector2i(4, 2):
+			b_pin.explode()
+	)
+	b_pin.exploded.connect(func(b: Node2D) -> void: pin_exploded_cells.append(b.cell))
+	b_pin.start_slide(Vector2i(1, 0), kick_pin_target)
+	for _i in range(20):
+		if b_pin.is_exploded:
+			break
+		b_pin._update_sliding(0.03)
+	assert(b_pin.is_exploded and pin_exploded_cells == [Vector2i(4, 2)], "TV-T12: Sliding bomb must explode ON PinTile01 (4, 2)")
+	# 2. Throw onto PinTile01 (4, 2) lands & explodes at (4, 2)
+	var b_throw := CGOBombClass.new()
+	b_throw.set_cell(1, 2)
+	var throw_exploded_cells: Array[Vector2i] = []
+	b_throw.cell_changed.connect(func(_old_c: Vector2i, new_c: Vector2i) -> void:
+		if new_c == Vector2i(4, 2):
+			b_throw.explode()
+	)
+	b_throw.exploded.connect(func(b: Node2D) -> void: throw_exploded_cells.append(b.cell))
+	b_throw.start_throw(4, 2, Vector2i(1, 0), 0.15)
+	for _i in range(10):
+		if b_throw.is_exploded:
+			break
+		b_throw._update_thrown(0.03)
+	assert(b_throw.is_exploded and throw_exploded_cells == [Vector2i(4, 2)], "TV-T12: Thrown bomb landing on PinTile01 must explode at (4, 2)")
+	# 3. Kick Right from (5, 2) stops at (6, 2) against PinPillar01 at (7, 2) & slide_stopped triggers spike explode
+	var kick_pillar_target: Vector2i = mab.trace_kick_target(5, 2, Vector2i(1, 0))
+	assert(kick_pillar_target == Vector2i(6, 2), "TV-T12: Kick stops at (6, 2) before PinPillar01 (7, 2)")
+	var b_pil := CGOBombClass.new()
+	b_pil.set_cell(5, 2)
+	b_pil.slide_stopped.connect(func(b: Node2D, stop_c: Vector2i, s_dir: Vector2i) -> void:
+		if stop_c + s_dir == Vector2i(7, 2) and CTileInfoClass.has_spike_for_dir(pp1.spike_dir_mask, 2):
+			b.explode()
+	)
+	b_pil.start_slide(Vector2i(1, 0), kick_pillar_target)
+	for _i in range(10):
+		if b_pil.is_exploded:
+			break
+		b_pil._update_sliding(0.03)
+	assert(b_pil.is_exploded and b_pil.cell == Vector2i(6, 2), "TV-T12: Sliding bomb hitting PinPillar01 explodes at (6, 2)")
+	# 4. PinGround01 (Tile16_Ground/PinGround01, 47 maps incl. Camp08: 0x71F913 -> 0x72975F -> 0x729A24 -> 0x58F806) & TANK_SHOT side spike
+	var pg1: CTileInfo = CTileInfoClass.get_info("Tile16_Ground/PinGround01")
+	assert(pg1 != null and pg1.tile_type == 0 and pg1.special_ground_param == 10000 and pg1.is_pin_ground, "TV-T12: PinGround01 is_pin_ground=true (0x71F913)")
+	var b_tank := CGOBombClass.new()
+	b_tank.set_cell(5, 2)
+	b_tank.slide_stopped.connect(func(b: Node2D, stop_c: Vector2i, s_dir: Vector2i) -> void:
+		if stop_c + s_dir == Vector2i(7, 2) and CTileInfoClass.has_spike_for_dir(pp1.spike_dir_mask, 2):
+			b.explode()
+	)
+	b_tank.start_tank_shot(6, 2)
+	for _i in range(10):
+		if b_tank.is_exploded:
+			break
+		b_tank._update_tank_shot(0.03)
+	assert(b_tank.is_exploded and b_tank.cell == Vector2i(6, 2), "TV-T12: Tank-shot bomb hitting PinPillar01 explodes at (6, 2)")
+	mab.free()
+	print("  [PASS] TV-T12: End-to-end kick/slide, throw & tank-shot into PinGround01, PinTile01 & PinPillar01 verified (0x5BE35F / 0x71F913 / 0x7299A8)")
+
+	# TV-T13: Barbed-wire pass-through-only CGOTilePassable (Tile16_Passble/Line01..04: 0x72C5BC, 0x58F9A6, 0x59A458)
+	var line01_info: CTileInfo = CTileInfoClass.get_info("Tile16_Passble/Line01")
+	var line03_info: CTileInfo = CTileInfoClass.get_info("Tile16_Passble/Line03")
+	assert(line01_info != null and line01_info.player_passable_dirs == [false, false, false, false] and line01_info.bomb_passable_dirs == [true, false, true, false] and not line01_info.no_spring, "TV-T13: Line01 TileInfo")
+	assert(line03_info != null and line03_info.player_passable_dirs == [false, false, false, false] and line03_info.bomb_passable_dirs == [false, true, false, true] and not line03_info.no_spring, "TV-T13: Line03 TileInfo")
+	var line01_tile := CGOTilePassableClass.new()
+	line01_tile.init_tile(line01_info, 1601, 4, 2)
+	var pass_map: Dictionary = {Vector2i(4, 2): line01_tile}
+	var mab_wire := CMapActionBombClass.new()
+	var wire_state := {"wall_behind": false}
+	mab_wire.tile_check_callback = func(c: Vector2i) -> int:
+		if bool(wire_state.wall_behind) and c == Vector2i(5, 2):
+			return 1
+		return 1 if c == Vector2i(7, 2) else 0
+	mab_wire.bomb_passable_callback = func(from_c: Vector2i, to_c: Vector2i, dir_idx: int) -> bool:
+		return CGOTilePassableClass.can_traverse_step(pass_map.get(from_c, null), pass_map.get(to_c, null), dir_idx, 1)
+	mab_wire.bomb_can_rest_callback = func(c: Vector2i, dir_idx: int) -> bool:
+		var pt: Variant = pass_map.get(c, null)
+		if pt is CGOTilePassableClass:
+			var opp: int = (dir_idx + 2) % 4
+			return (pt as CGOTilePassableClass).is_player_passable_from_dir(opp) and (pt as CGOTilePassableClass).is_bomb_passable_from_dir(opp)
+		return true
+	# 1. Kick Right through Line01 at (4,2) with open cell (5,2) -> passes through to (6,2) before wall at (7,2)
+	assert(mab_wire.trace_kick_target(2, 2, Vector2i(1, 0)) == Vector2i(6, 2), "TV-T13: Kick passes through Line01 when behind is open (0x72C5BC)")
+	# 2. Kick Right into Line01 at (4,2) with wall directly behind at (5,2) -> stops BEFORE Line01 at (3,2), NEVER inside (4,2)!
+	wire_state.wall_behind = true
+	assert(mab_wire.trace_kick_target(2, 2, Vector2i(1, 0)) == Vector2i(3, 2), "TV-T13: Kick stops BEFORE Line01 when behind is blocked (0x72C5BC)")
+	# 3. Kick Down into vertical Line01 at (4,2) -> blocked immediately at (4,1)
+	assert(mab_wire.trace_kick_target(4, 1, Vector2i(0, 1)) == Vector2i(4, 1), "TV-T13: Vertical kick blocked by Line01 bomb_passable_dirs")
+	# 4. Throw Right from (1,2): 3rd cell is Line01 (4,2) -> skips over Line01 to open cell (5,2), NEVER lands inside (4,2)!
+	wire_state.wall_behind = false
+	assert(mab_wire.trace_throw_target(1, 2, Vector2i(1, 0)) == Vector2i(5, 2), "TV-T13: Throw skips over Line01 (0x58F9A6)")
+	# 5. Spring Right from (3,2) toward Line01 at (4,2) -> treats Line01 as +1 obstacle via is_player_passable_from_dir, lands at (5,2)
+	var sp_bomber := CGOBomberClass.new()
+	sp_bomber.setup(1, "WireTest", "C00", 3, 2, Color.BLUE, false)
+	sp_bomber.dir = 3 # Right (ot_dir = 2)
+	sp_bomber.apply_item("Spring")
+	var wire_jumped: int = sp_bomber.try_use_spring(
+		func(gp: Vector2i) -> bool:
+			var pt: Variant = pass_map.get(gp, null)
+			return pt is CGOTilePassableClass and not (pt as CGOTilePassableClass).is_player_passable_from_dir(0),
+		15, 13
+	)
+	assert(wire_jumped == 1 and sp_bomber.spring_target_cell == Vector2i(5, 2), "TV-T13: Spring jumps OVER Line01 to (5,2), never landing inside (0x59A458)")
+	sp_bomber.free()
+	line01_tile.free()
+	mab_wire.free()
+	print("  [PASS] TV-T13: Barbed-wire Tile16_Passble/Line01..04 kick look-ahead, throw no-land & Spring jump-over verified (0x72C5BC / 0x58F9A6 / 0x59A458)")
 
 	for n in [herb_tile, tent_tile, water_tile, box2, indest, exp_box, mov_box, g_tile, s_tile]:
 		n.free()

@@ -25,10 +25,12 @@ const NEEDLE_ITEM_NAMES: Array[String] = [
 	"Item/ItemNeedleG",
 	"Item/ItemNeedleC",
 	"Item/ItemNeedleSP",
+	"Item/ItemNeedleFD",
+	"NeedleRPG",
 	"Item/ItemNeedleE",
 	"Item/ItemNeedleL",
-	"Item/ItemNeedleF",
 	"Item/ItemNiddleplus",
+	"Item/ItemNiddlePlus",
 	"Item/WinningNeedle",
 	"Item/WinningNeedleC",
 	"Item/ItemNeedle_Bazzi",
@@ -96,14 +98,56 @@ func find_slot_by_type(item_type: int, param: int = -1) -> int:
 		return i
 	return -1
 
+static func is_item_allowed(game_mode: int, item_type: int, param0: int = 0, map_id: int = 0, is_monster_s2: bool = false, is_hidden_catch: bool = false) -> bool:
+	# Exact CA.exe sub_97569E(game_mode, item_type, params, map_id)
+	if is_hidden_catch:
+		return item_type == 1000
+	if item_type <= 42:
+		if item_type >= 41:
+			return game_mode == 11 # Hedgehog mode
+		match item_type:
+			12:
+				if param0 == 15:
+					return is_monster_s2 # Item/ItemMonS2Spanner
+			21, 30, 33:
+				return map_id != 146 and not is_monster_s2
+			26:
+				return map_id != 247 and not is_monster_s2
+			28:
+				if map_id == 243 or map_id == 137 or map_id == 146:
+					return false
+				return not is_monster_s2
+		return true
+	match item_type:
+		50:
+			return game_mode == 17 # RPG mode
+		60:
+			return is_monster_s2 or map_id == 239 or map_id == 96 or map_id == 146 or map_id == 104
+		111:
+			return false
+		112, 113:
+			return map_id == 146 # Snow map
+	return true
+
 func _resolve_attr(item_name: String, count: int, item_type: int, param: int, sprite: String) -> Dictionary:
 	var info: Dictionary = CItemAttrClass.get_item_info(item_name)
-	var fields: Array = info.get("fields", [])
+	var fields: Array = info.get("values", info.get("fields", []))
 	var r_count: int = count if count >= 0 else (int(fields[1]) if fields.size() > 1 and int(fields[1]) > 0 else 1)
 	var r_type: int = item_type if item_type >= 0 else (int(fields[2]) if fields.size() > 2 else 0)
 	var r_param: int = param if param >= 0 else (int(fields[3]) if fields.size() > 3 else 0)
+	var r_param1: int = int(fields[4]) if fields.size() > 4 else 0
+	var r_param2: int = int(fields[5]) if fields.size() > 5 else 0
 	var r_sprite: String = sprite if sprite != "" else str(info.get("name2", item_name))
-	return {"name": item_name, "sprite": r_sprite, "item_type": r_type, "param": r_param, "count": r_count}
+	var r_code: String = str(info.get("code", item_name))
+	return {
+		"name": r_code if r_code != "" else item_name,
+		"sprite": r_sprite,
+		"item_type": r_type,
+		"param": r_param,
+		"param1": r_param1,
+		"param2": r_param2,
+		"count": r_count,
+	}
 
 func add_item(item_name: String, count: int = -1, item_type: int = -1, param: int = -1, sprite: String = "") -> int:
 	var meta: Dictionary = _resolve_attr(item_name, count, item_type, param, sprite)
@@ -127,6 +171,8 @@ func add_item(item_name: String, count: int = -1, item_type: int = -1, param: in
 		slots[idx]["count"] = int(slots[idx].get("count", 0)) + add_n
 	if not is_excluded_from_cycle(idx):
 		select_manual_slot(idx)
+	else:
+		select_slot(idx) # context_slot for Scanner (24) / MountUpgrade (12) so Ctrl uses it once then falls back to manual_slot
 	return idx
 
 func set_item_count(item_name: String, count: int, item_type: int = -1, param: int = -1, sprite: String = "") -> void:
@@ -236,12 +282,15 @@ func on_match_start() -> bool:
 		return true
 	return select_item_by_name("Item/ItemDart")
 
-func consume_slot(slot_idx: int) -> Dictionary:
-	# From sub_5B87B1: decrements slot charge & clears context_slot
-	if not is_slot_valid(slot_idx):
+func consume_charges(slot_idx: int, amount: int) -> Dictionary:
+	# From sub_5B87B1 / sub_59B013: decrements `amount` charges (e.g. Spring consumes 1..3) & clears context_slot
+	if amount <= 0 or not is_slot_valid(slot_idx):
+		return {}
+	var cur: int = int(slots[slot_idx].get("count", 0))
+	if cur < amount:
 		return {}
 	var consumed: Dictionary = slots[slot_idx].duplicate()
-	var rem: int = int(slots[slot_idx].get("count", 0)) - 1
+	var rem: int = cur - amount
 	if rem <= 0:
 		slots[slot_idx] = {}
 		if manual_slot == slot_idx:
@@ -250,6 +299,9 @@ func consume_slot(slot_idx: int) -> Dictionary:
 		slots[slot_idx]["count"] = rem
 	context_slot = -1
 	return consumed
+
+func consume_slot(slot_idx: int) -> Dictionary:
+	return consume_charges(slot_idx, 1)
 
 func consume_selected() -> Dictionary:
 	var idx: int = get_active_slot()

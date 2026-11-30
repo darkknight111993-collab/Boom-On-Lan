@@ -10,23 +10,48 @@ signal boss_damaged(mon: CGOBossMon, hp_left: int)
 signal create_object_requested(obj_class: int, spawn_cell: Vector2i)
 signal attack_requested(mon: CGOBossMon, attack_info: Dictionary)
 signal order_script_requested(target_class: int, action_list_name: String)
+signal say_requested(mon: CGOBossMon, text: String)
 
 const CStageClearScriptClass = preload("res://scripts/modes/c_stage_clear_script.gd")
 const CPatternHandlerClass = preload("res://scripts/objects/c_pattern_handler.gd")
+const CGameObjectTemplateLibClass = preload("res://scripts/object_table.gd")
 
 var instance_id: int = 0
 var npc_type: String = "BasicMon"
 var npc_type_id: int = 5
 var obj_class: int = 0
 var is_boss: bool = false
+var no_influence_game_end: bool = false
 var anger_hp: int = 0
 var is_angry: bool = false
 var show_gagebar: bool = false
+var has_gagebar_pos: bool = false
+var gagebar_pos: Vector2i = Vector2i.ZERO
 var collision_size: Vector2i = Vector2i(40, 40)
 var fire_pos: Dictionary = {"left": -1, "top": -1, "right": 1, "bottom": 1}
-var pass_box: bool = false
-var pass_static: bool = false
-var pass_bomb: bool = false
+# CA.exe CMovable::m_passFlags (0x95191B / 0x72C0DF): true (1) = BLOCKED, false (0) = PASSABLE
+var pass_box: bool = true
+var pass_static: bool = true
+var pass_bomb: bool = true
+# CA.exe CGONpcObject CollisionAttr (0x5B9646: default [1, 1, 1, 1])
+var collide_user: bool = true
+var collide_bomb: bool = true
+var collide_flames: bool = true
+var collide_mon: bool = true
+var touch_damage: int = 1 # CA.exe sub_75DF90 (this + 1228, used by CGORPGBomber sub_7AF8E3)
+var mode_id: int = 14     # 14=StageClear (sub_5AF0BD), 17=RPG (sub_7AF8E3), 22=Season2 (sub_7D737F)
+var movable_area_enabled: bool = false
+var movable_area_left: int = 0
+var movable_area_top: int = 0
+var movable_area_right: int = 0
+var movable_area_bottom: int = 0
+var ot_image_name: String = ""
+var ot_states: Array = []
+var sound_ids: Dictionary = {} # Per-family SoundTable wave IDs (InitSounds 0x75AE75..0x7D92C9)
+var _ot_tick_acc: float = 0.0
+var _ot_ticks: int = 0
+var _die_duration: float = 0.7
+var _move_sfx_playing: bool = false
 var script_state: int = 0 # Used by CNpcCollideStrategy overrides
 
 var triggers: Dictionary = {}
@@ -45,8 +70,18 @@ var active_defense_rect: Rect2i = Rect2i(0, 0, 15, 13)
 var _prev_open_count: int = -1
 var _last_decision_cell: Vector2i = Vector2i(-1, -1)
 var _is_waiting: bool = false
+var _scripted_move_steps: int = 0
+var _scripted_move_dir: int = -1
+var trigger_options: Dictionary = {}
+var last_say_text: String = ""
 
-# Optional HP bar UI
+# Optional HP bar UI:
+# - Boss (sub_75FBEA @ 0x75fc19/0x75fc2c): Monster/BM00_gagebar (86x11 frame, 82px inner fill)
+# - Small monster (sub_75EF83 @ 0x75f0c5/0x75f0dc): Monster/mon_gagebar (42x11 frame, 38px inner fill)
+const GAGEBAR_SMALL_WIDTH := 38
+const GAGEBAR_BOSS_WIDTH := 82
+var _hp_bar_sp_bg: Sprite2D = null
+var _hp_bar_sp_fill: Sprite2D = null
 var _hp_bar_bg: ColorRect = null
 var _hp_bar_fill: ColorRect = null
 
@@ -60,14 +95,36 @@ func setup_from_script(obj_def: Dictionary, p_instance_id: int = 0, p_cols: int 
 	npc_type_id = int(info.get("npc_type_id", CStageClearScriptClass.get_npc_type_id(npc_type)))
 	obj_class = int(info.get("obj_class", 0))
 	is_boss = bool(info.get("is_boss", false))
+	no_influence_game_end = bool(info.get("no_influence_game_end", false))
 	anger_hp = int(info.get("anger_hp", 0))
 	is_angry = false
 	show_gagebar = bool(info.get("show_gagebar", false))
+	has_gagebar_pos = bool(info.get("has_gagebar_pos", false))
+	gagebar_pos = info.get("gagebar_pos", Vector2i.ZERO)
 	collision_size = info.get("collision_size", Vector2i(40, 40))
 	fire_pos = (info.get("fire_pos", {"left": -1, "top": -1, "right": 1, "bottom": 1}) as Dictionary).duplicate()
-	pass_box = bool(info.get("pass_box", false))
-	pass_static = bool(info.get("pass_static", false))
-	pass_bomb = bool(info.get("pass_bomb", false))
+	pass_box = bool(info.get("pass_box", true))
+	pass_static = bool(info.get("pass_static", true))
+	pass_bomb = bool(info.get("pass_bomb", true))
+	collide_user = bool(info.get("collide_user", true))
+	collide_bomb = bool(info.get("collide_bomb", true))
+	collide_flames = bool(info.get("collide_flames", true))
+	collide_mon = bool(info.get("collide_mon", true))
+	touch_damage = maxi(1, int(info.get("damage", 1)))
+	touch_damage_lethal = true # CA.exe CGOStageClearBomber/CGOMonGameBomber sub_5AF0BD -> sub_71538D (instant kill)
+	var ma: Dictionary = info.get("movable_area", {})
+	movable_area_enabled = bool(ma.get("enabled", false))
+	movable_area_left = int(ma.get("left", 0))
+	movable_area_top = int(ma.get("top", 0))
+	movable_area_right = int(ma.get("right", 0))
+	movable_area_bottom = int(ma.get("bottom", 0))
+	ot_image_name = String(info.get("image", ""))
+	ot_states = get_monster_ot_states(ot_image_name)
+	sound_ids = resolve_sound_table(npc_type, ot_image_name, is_boss)
+	_ot_tick_acc = 0.0
+	_ot_ticks = 0
+	var die_st := _find_ot_state("die", MON_DIR_NAMES[dir])
+	_die_duration = maxf(0.7, _calc_ot_state_seconds(die_st)) if not die_st.is_empty() else 0.7
 	triggers = (obj_def.get("triggers", {}) as Dictionary).duplicate(true)
 	action_lists = (obj_def.get("action_lists", {}) as Dictionary).duplicate(true)
 
@@ -76,38 +133,85 @@ func setup_from_script(obj_def: Dictionary, p_instance_id: int = 0, p_cols: int 
 	var init_hp: int = maxi(1, int(info.get("max_hp", 1)))
 	var init_speed: float = 68.0 if is_boss else 84.0
 	setup(prefix, clampi(pos.x, 0, grid_cols - 1), clampi(pos.y, 0, grid_rows - 1), init_speed, "Item/Bomb", init_hp)
+	allow_random_turns = false
 	mon_name = npc_type
 	_build_hp_bar()
 	_update_hp_bar()
+	_play_sfx_slot("appear")
 
 	if triggers.has("default"):
 		start_action_list(String(triggers["default"]))
 
+func get_gagebar_local_pos() -> Vector2:
+	# CA.exe sub_75FC4B (0x75fd5c / 0x75fd76): (pos.x + gagebarPos.x, pos.y - gagebarPos.y)
+	if has_gagebar_pos:
+		return Vector2(float(gagebar_pos.x), -float(gagebar_pos.y))
+	return Vector2(0.0, -float(maxi(collision_size.y, 48)) - 22.0)
+
+func _get_gagebar_sprite_path() -> String:
+	return "Monster/BM00_gagebar" if is_boss else "Monster/mon_gagebar"
+
+func _get_gagebar_inner_width() -> int:
+	return GAGEBAR_BOSS_WIDTH if is_boss else GAGEBAR_SMALL_WIDTH
+
 func _build_hp_bar() -> void:
 	if not show_gagebar:
 		return
+	var bar_pos := get_gagebar_local_pos()
+	var g_path := _get_gagebar_sprite_path()
+	var inner_w := _get_gagebar_inner_width()
+	var sdb: Object = _get_sprite_db()
+	if sdb != null:
+		var f0: Dictionary = sdb.get_frame(g_path, 0)
+		var f1: Dictionary = sdb.get_frame(g_path, 1)
+		if not f0.is_empty() and f0.get("texture") != null and not f1.is_empty() and f1.get("texture") != null:
+			if _hp_bar_sp_bg == null:
+				_hp_bar_sp_bg = Sprite2D.new()
+				_hp_bar_sp_bg.centered = false
+				_hp_bar_sp_bg.texture = f0.texture
+				_hp_bar_sp_bg.position = bar_pos
+				_hp_bar_sp_bg.z_as_relative = false
+				_hp_bar_sp_bg.z_index = Z_HUD_BASE + 20
+				add_child(_hp_bar_sp_bg)
+
+				_hp_bar_sp_fill = Sprite2D.new()
+				_hp_bar_sp_fill.centered = false
+				_hp_bar_sp_fill.texture = f1.texture
+				_hp_bar_sp_fill.position = Vector2(2.0, 2.0) # 0x75fe04 / 0x75fe07: +2, +2
+				_hp_bar_sp_bg.add_child(_hp_bar_sp_fill)
+			return
 	if _hp_bar_bg == null:
-		var bar_w := clampf(float(collision_size.x) * 0.85, 44.0, 108.0)
-		var bar_y := -float(maxi(collision_size.y, 48)) - 22.0
 		_hp_bar_bg = ColorRect.new()
 		_hp_bar_bg.color = Color(0.08, 0.08, 0.12, 0.85)
-		_hp_bar_bg.position = Vector2(20.0 - bar_w * 0.5, bar_y)
-		_hp_bar_bg.size = Vector2(bar_w, 8.0)
-		_hp_bar_bg.z_index = 20
+		_hp_bar_bg.position = bar_pos
+		_hp_bar_bg.size = Vector2(float(inner_w + 4), 11.0)
+		_hp_bar_bg.z_as_relative = false
+		_hp_bar_bg.z_index = Z_HUD_BASE + 20
 		add_child(_hp_bar_bg)
 
 		_hp_bar_fill = ColorRect.new()
 		_hp_bar_fill.color = Color(0.95, 0.25, 0.2, 1.0)
-		_hp_bar_fill.position = Vector2(1.0, 1.0)
-		_hp_bar_fill.size = Vector2(bar_w - 2.0, 6.0)
+		_hp_bar_fill.position = Vector2(2.0, 2.0)
+		_hp_bar_fill.size = Vector2(float(inner_w), 7.0)
 		_hp_bar_bg.add_child(_hp_bar_fill)
 
 func _update_hp_bar() -> void:
+	var inner_w := _get_gagebar_inner_width()
+	var fill_px: int = inner_w if hp >= max_hp else clampi(int((float(hp) / float(maxi(1, max_hp))) * float(inner_w)), 0, inner_w)
+	if _hp_bar_sp_bg != null and _hp_bar_sp_fill != null:
+		_hp_bar_sp_bg.visible = alive and show_gagebar and hp > 0
+		_hp_bar_sp_fill.visible = fill_px > 0
+		_hp_bar_sp_fill.scale = Vector2(float(fill_px), 1.0)
+		var sdb: Object = _get_sprite_db()
+		if sdb != null:
+			var f_fill: Dictionary = sdb.get_frame(_get_gagebar_sprite_path(), 2 if is_angry else 1)
+			if not f_fill.is_empty() and f_fill.get("texture") != null:
+				_hp_bar_sp_fill.texture = f_fill.texture
+		return
 	if _hp_bar_bg == null or _hp_bar_fill == null:
 		return
-	_hp_bar_bg.visible = alive and show_gagebar
-	var ratio := clampf(float(hp) / float(maxi(1, max_hp)), 0.0, 1.0)
-	_hp_bar_fill.size.x = maxf(0.0, (_hp_bar_bg.size.x - 2.0) * ratio)
+	_hp_bar_bg.visible = alive and show_gagebar and hp > 0
+	_hp_bar_fill.size.x = float(fill_px)
 	_hp_bar_fill.color = Color(1.0, 0.45, 0.1, 1.0) if is_angry else Color(0.95, 0.22, 0.2, 1.0)
 
 func start_action_list(list_name: String) -> void:
@@ -182,6 +286,9 @@ func _begin_current_action() -> void:
 					"pos": String(act.get("pos", act.get("pos00", ""))),
 					"direction": String(act.get("direction", "")).to_lower(),
 					"dist": maxi(1, int(act.get("dist", "2"))),
+					"forwarddistance": int(act.get("forwarddistance", "0")),
+					"damage": int(act.get("damage", "1")),
+					"stuntime": int(act.get("stuntime", "0")),
 					"length": maxi(1, int(act.get("length", "3"))),
 					"class": int(act.get("class", "0")),
 					"num": maxi(1, int(act.get("num", "1"))),
@@ -191,10 +298,85 @@ func _begin_current_action() -> void:
 				}
 				attack_requested.emit(self, attack_info)
 				return
+			"turn":
+				dir = _parse_dir_name(String(act.get("direction", "")), dir)
+				current_action_idx += 1
+			"move":
+				var m_dir := _parse_dir_name(String(act.get("direction", "")), dir)
+				dir = m_dir
+				_scripted_move_dir = m_dir
+				_scripted_move_steps = maxi(1, int(act.get("len", "1")))
+				_last_decision_cell = cell
+				var t_ms := maxi(100, int(act.get("timeout", "1000")))
+				action_timer = float(t_ms) / 1000.0
+				_is_waiting = false
+				return
+			"playanim":
+				var ani := String(act.get("anitype", "attack")).to_lower()
+				var cnt := maxi(1, int(act.get("count", "1")))
+				var target_act := "attack"
+				if ani.contains("angry") or ani.contains("anger"):
+					target_act = "anger"
+				elif ani == "beforeattack2" or ani == "beforeattack3":
+					target_act = ani
+				elif ani.contains("beforeattack"):
+					target_act = "beforeattack"
+				elif ani == "attack2" or ani == "attack3":
+					target_act = ani
+				elif ani == "afterattack":
+					target_act = "afterattack"
+				elif ani == "bossappear":
+					target_act = "appear"
+					visible = true
+				elif ani == "bossdisappear":
+					target_act = "disappear"
+				elif ani.contains("damage"):
+					target_act = "damage"
+				_set_mon_action(target_act)
+				var st_ani := _find_ot_state(target_act, MON_DIR_NAMES[dir])
+				if not st_ani.is_empty():
+					action_timer = maxf(0.15, float(cnt) * _calc_ot_state_seconds(st_ani))
+				else:
+					action_timer = float(cnt) * 0.30
+				_is_waiting = true
+				return
+			"say":
+				var txt := String(act.get("say01", act.get("text", "")))
+				if not txt.is_empty():
+					last_say_text = txt
+					say_requested.emit(self, txt)
+				current_action_idx += 1
+			"dropitem":
+				var prob := clampi(int(act.get("prob", "100")), 0, 100)
+				if prob >= 100 or (randi() % 100) < prob:
+					var cnt := maxi(1, int(act.get("dropitemcount", "1")))
+					var rad := maxi(0, int(act.get("radius", "0")))
+					var tbl := String(act.get("tablename", ""))
+					var explicit_item := String(act.get("item", ""))
+					for _di in range(cnt):
+						var code := explicit_item if not explicit_item.is_empty() else _resolve_drop_table_item(tbl, drop_item_code)
+						var ox := randi_range(-rad, rad) if rad > 0 else 0
+						var oy := randi_range(-rad, rad) if rad > 0 else 0
+						var dc := Vector2i(clampi(cell.x + ox, 0, grid_cols - 1), clampi(cell.y + oy, 0, grid_rows - 1))
+						drop_spawned.emit(code, dc)
+				current_action_idx += 1
+			"settriggeroption":
+				var t_key := String(act.get("trigger", "")).strip_edges().to_lower()
+				if not t_key.is_empty():
+					trigger_options[t_key] = _parse_option_kv(String(act.get("option", "")))
+				current_action_idx += 1
 			"specialattack":
 				action = "attack"
 				action_timer = 0.35
 				_is_waiting = true
+				attack_requested.emit(self, {
+					"func": "specialattack",
+					"type": int(act.get("type", "0")),
+					"power": maxi(1, int(act.get("power", "2"))),
+					"cell": cell,
+					"dir": dir,
+					"fire_pos": fire_pos,
+				})
 				return
 			"createmonmissile":
 				var ang_deg := float(act.get("angle", "0"))
@@ -223,8 +405,10 @@ func _begin_current_action() -> void:
 				current_action_idx += 1
 			"appear":
 				visible = true
+				_set_mon_action("appear")
 				current_action_idx += 1
 			"disappear":
+				_set_mon_action("disappear")
 				visible = false
 				current_action_idx += 1
 			"transfer":
@@ -255,54 +439,361 @@ func step_script_ai(delta: float, is_cell_blocked: Callable, players: Array = []
 			sp_visual.modulate = Color(1.0, 0.5, 0.5, 1.0) if hit_flash_timer > 0.0 else Color.WHITE
 
 	if not alive:
-		step_ai(delta, is_cell_blocked)
+		_stop_move_loop()
+		die_timer += delta
+		_ot_tick_acc += delta
+		while _ot_tick_acc >= 0.03:
+			_ot_tick_acc -= 0.03
+			_ot_ticks += 1
+		_update_visuals()
 		_update_hp_bar()
+		if die_timer >= _die_duration:
+			if drop_item_code != "" and randf() <= drop_chance:
+				drop_spawned.emit(drop_item_code, cell)
+			monster_died.emit(self, cell)
+			queue_free()
 		return
+
+	_ot_tick_acc += delta
+	while _ot_tick_acc >= 0.03:
+		_ot_tick_acc -= 0.03
+		_ot_ticks += 1
+
+	# Check dynamic trigger options (e.g. setTriggerOption trigger="approach" option="dist=5")
+	if trigger_options.has("approach") and triggers.has("approach"):
+		var opt: Dictionary = trigger_options["approach"]
+		var dist_lim := int(opt.get("dist", "0"))
+		if dist_lim > 0:
+			for p in players:
+				var pd: Dictionary = p
+				if not bool(pd.get("alive", true)):
+					continue
+				var pc: Vector2i = pd.get("cell", cell)
+				if maxi(absi(pc.x - cell.x), absi(pc.y - cell.y)) <= dist_lim:
+					trigger_options.erase("approach")
+					fire_trigger("approach")
+					break
 
 	if not current_list_name.is_empty():
 		action_timer -= delta
 		if action_timer <= 0.0:
-			action = "walk"
+			_set_mon_action("walk")
+			_scripted_move_steps = 0
+			_scripted_move_dir = -1
 			current_action_idx += 1
 			_begin_current_action()
 
 	if _is_waiting:
-		anim_tick += 1
-		if anim_tick >= 3:
-			anim_tick = 0
-			anim_frame += 1
+		_stop_move_loop()
+		if action == "walk":
+			action = "stop"
 		_update_visuals()
 		_update_hp_bar()
 		return
+	if action == "stop":
+		_set_mon_action("walk")
+	_start_move_loop()
 
-	# Decide direction at tile center using exact CPatternHandler algorithms
+	# Decide direction at tile center using scripted move or exact CPatternHandler algorithms
 	var anchor_curr := get_cell_anchor(cell.x, cell.y)
 	var step := move_speed * delta
 	var near_center := absf(position.x - anchor_curr.x) <= step + 2.0 and absf(position.y - anchor_curr.y) <= step + 2.0
 	if near_center and cell != _last_decision_cell:
 		_last_decision_cell = cell
-		var pat_dir := CPatternHandlerClass.from_bomber_dir(dir)
-		var chosen := -1
-		match active_pattern_event:
-			"chase":
-				chosen = CPatternHandlerClass.step_chase(cell, position, pat_dir, players, active_user_dist, is_cell_blocked, grid_cols, grid_rows)
-			"avoid":
-				chosen = CPatternHandlerClass.step_avoid(cell, pat_dir, players, is_cell_blocked, grid_cols, grid_rows)
-			"defense":
-				chosen = CPatternHandlerClass.step_defense(cell, pat_dir, active_defense_rect, is_cell_blocked, null, grid_cols, grid_rows)
-			"monchase":
-				chosen = CPatternHandlerClass.step_mon_chase(instance_id, cell, position, pat_dir, monsters, active_user_dist, is_cell_blocked, grid_cols, grid_rows)
-		if chosen < 0:
-			if active_pattern_func == "line":
-				chosen = CPatternHandlerClass.step_line(cell, pat_dir, is_cell_blocked, null, grid_cols, grid_rows)
-			else:
-				var res := CPatternHandlerClass.step_free(cell, pat_dir, _prev_open_count, is_cell_blocked, null, grid_cols, grid_rows)
-				chosen = int(res["dir"])
-				_prev_open_count = int(res["open_count"])
-		dir = CPatternHandlerClass.to_bomber_dir(chosen)
+		if _scripted_move_steps > 0 and _scripted_move_dir >= 0:
+			dir = _scripted_move_dir
+			_scripted_move_steps -= 1
+			if _scripted_move_steps <= 0:
+				_scripted_move_dir = -1
+				action_timer = 0.0
+		else:
+			var pat_dir := CPatternHandlerClass.from_bomber_dir(dir)
+			var chosen := -1
+			match active_pattern_event:
+				"chase":
+					chosen = CPatternHandlerClass.step_chase(cell, position, pat_dir, players, active_user_dist, is_cell_blocked, grid_cols, grid_rows)
+				"avoid":
+					chosen = CPatternHandlerClass.step_avoid(cell, pat_dir, players, is_cell_blocked, grid_cols, grid_rows)
+				"defense":
+					chosen = CPatternHandlerClass.step_defense(cell, pat_dir, active_defense_rect, is_cell_blocked, null, grid_cols, grid_rows)
+				"monchase":
+					chosen = CPatternHandlerClass.step_mon_chase(instance_id, cell, position, pat_dir, monsters, active_user_dist, is_cell_blocked, grid_cols, grid_rows)
+			if chosen < 0:
+				if active_pattern_func == "line":
+					chosen = CPatternHandlerClass.step_line(cell, pat_dir, is_cell_blocked, null, grid_cols, grid_rows)
+				else:
+					var res := CPatternHandlerClass.step_free(cell, pat_dir, _prev_open_count, is_cell_blocked, null, grid_cols, grid_rows)
+					chosen = int(res["dir"])
+					_prev_open_count = int(res["open_count"])
+			dir = CPatternHandlerClass.to_bomber_dir(chosen)
 
 	step_ai(delta, is_cell_blocked)
 	_update_hp_bar()
+
+static func _parse_dir_name(dir_str: String, fallback: int = 0) -> int:
+	match dir_str.strip_edges().to_lower():
+		"down": return 0
+		"up": return 1
+		"left": return 2
+		"right": return 3
+		_: return fallback
+
+static func _parse_option_kv(opt_str: String) -> Dictionary:
+	var out: Dictionary = {}
+	for part in opt_str.split(",", false):
+		var kv := part.split("=", false)
+		if kv.size() >= 2:
+			out[kv[0].strip_edges().to_lower()] = kv[1].strip_edges()
+	return out
+
+static func _resolve_drop_table_item(table_name: String, fallback: String = "Item/ItemBomb") -> String:
+	# shortcut: ItemTable00..04 are server-side drop tables absent from Client/Assets/fx/; upgrade when server drop XML is available
+	var t := table_name.strip_edges().to_lower()
+	var pool: Array[String] = []
+	match t:
+		"itemtable00", "itemtable01":
+			pool = ["Item/ItemBomb", "Item/ItemFire", "Item/ItemRoller"]
+		"itemtable02", "itemtable03":
+			pool = ["Item/ItemBomb", "Item/ItemFire", "Item/ItemRoller", "Item/ItemNiddle"]
+		"itemtable04":
+			pool = ["Item/ItemFire", "Item/ItemRoller", "Item/ItemNiddle", "Item/ItemShield"]
+		_:
+			return fallback if not fallback.is_empty() else "Item/ItemBomb"
+	return pool[randi() % pool.size()]
+
+static func get_nametable_names() -> Array[String]:
+	return CGameObjectTemplateLibClass.get_nametable_names()
+
+static func get_monster_ot_states(image_name: String) -> Array:
+	return CGameObjectTemplateLibClass.get_states(image_name)
+
+func is_cell_in_movable_area(gx: int, gy: int) -> bool:
+	# CA.exe sub_75C441: enforce movableArea rect when force != 0
+	if not movable_area_enabled:
+		return true
+	return gx >= movable_area_left and gx <= movable_area_right and gy >= movable_area_top and gy <= movable_area_bottom
+
+static func _calc_ot_state_seconds(st: Dictionary) -> float:
+	var frames: Variant = st.get("frames", null)
+	if not (frames is Array) or (frames as Array).is_empty():
+		return 0.30
+	var total_ticks := 0
+	for pair in frames:
+		if pair is Array and (pair as Array).size() >= 2:
+			total_ticks += maxi(1, int(pair[1]))
+	return maxf(0.03, float(total_ticks) * 0.03)
+
+func _exit_tree() -> void:
+	_stop_move_loop()
+
+static func resolve_sound_table(p_npc_type: String, p_image: String, p_is_boss: bool) -> Dictionary:
+	# Exact CA.exe InitSounds() (vtable+432: 0x75AE75..0x7D92C9) -> SoundTable wave IDs
+	var t := p_npc_type.to_lower()
+	var img := p_image.to_lower()
+	var key := t + " " + img
+	if key.contains("sandking"):
+		return {"die": 402, "move": 406, "anger": 397, "attack": 399, "attack2": 400, "beforeattack": 401, "beforeattack2": 401, "hurrah": 404, "appear": 398, "disappear": 403}
+	if key.contains("bossmon_fire") or t == "mon2ndking":
+		return {"die": 351, "move": 345, "damage": 348, "anger": 350, "beforeattack": 346, "beforeattack2": 346, "hurrah": 349, "appear": 352, "disappear": 353}
+	if key.contains("sancho"):
+		return {"appear": 395, "die": 394, "attack": 393, "lockin": 396, "damage": 356}
+	if key.contains("monkey"):
+		return {"appear": 392, "die": 391, "attack": 390, "damage": 356}
+	if key.contains("sflower"):
+		return {"appear": 372, "die": 373, "attack": 374, "damage": 356}
+	if key.contains("riguner"):
+		return {"appear": 369, "die": 370, "attack": 371, "damage": 356}
+	if key.contains("mkuo"):
+		return {"appear": 366, "die": 367, "attack": 368, "damage": 356}
+	if key.contains("rkuo"):
+		return {"appear": 363, "die": 364, "attack": 365, "damage": 356}
+	if key.contains("mon_kuo") or t == "mon2ndkuo":
+		return {"appear": 360, "die": 361, "attack": 362, "damage": 356}
+	if t == "bossturtle" or img.contains("bm00"):
+		return {"die": 235, "move": 230, "damage": 231, "anger": 233, "beforeattack": 237, "attack": 238, "lockin": 234, "hurrah": 236}
+	if t == "bossrobot" or (key.contains("monrobot") and p_is_boss):
+		return {"die": 187, "move": 190, "damage": 186, "anger": 185, "beforeattack": 191, "beforeattack2": 192, "attack2": 193, "lockin": 189, "hurrah": 188}
+	if t == "smallrobot" or key.contains("smallrobot"):
+		return {"die": 177, "move": 180, "damage": 181, "beforeattack": 182, "hurrah": 183}
+	if key.contains("seal"):
+		if p_is_boss:
+			return {"die": 85, "move": 88, "damage": 84, "anger": 82, "attack": 89, "attack2": 83, "lockin": 87, "hurrah": 86}
+		return {"die": 79}
+	if key.contains("golem"):
+		return {"die": 278 if p_is_boss else 286, "beforeattack": 283, "beforeattack2": 283}
+	if t == "largegourd" or key.contains("gourd"):
+		return {"die": 314, "damage": 313}
+	if t == "largepoopoo" or key.contains("poopoo"):
+		return {"die": 327}
+	if t == "zzolman":
+		return {"die": 329}
+	if key.contains("bigmonster") or key.contains("octo") or t == "bossmon1":
+		return {"die": 92, "move": 95, "damage": 91, "anger": 90, "lockin": 94, "hurrah": 93}
+	if key.contains("penguin") or t == "bossmon2":
+		if p_is_boss:
+			return {"die": 106, "move": 109, "damage": 105, "anger": 103, "beforeattack": 96, "beforeattack2": 104, "lockin": 108, "hurrah": 107}
+		return {"die": 65}
+	if key.contains("ghost") or key.contains("c14g"):
+		return {"appear": 55, "disappear": 56, "die": 55}
+	if t == "eggmon" or key.contains("egg"):
+		return {"appear": 46, "die": 45}
+	return {"die": 226}
+
+func _get_audio_manager() -> Node:
+	var ml: MainLoop = Engine.get_main_loop()
+	if ml is SceneTree and (ml as SceneTree).root.has_node("AudioManager"):
+		return (ml as SceneTree).root.get_node("AudioManager")
+	return null
+
+func _play_sfx_slot(slot: String) -> void:
+	var sid: int = int(sound_ids.get(slot, -1))
+	if sid < 0:
+		return
+	var mgr := _get_audio_manager()
+	if mgr != null and mgr.has_method("play_sfx_id") and mgr.get("sound_table") != null and bool(mgr.sound_table.get("loaded")):
+		mgr.call("play_sfx_id", sid)
+
+func _start_move_loop() -> void:
+	if _move_sfx_playing or not alive:
+		return
+	var sid: int = int(sound_ids.get("move", -1))
+	if sid < 0:
+		return
+	var mgr := _get_audio_manager()
+	if mgr != null and mgr.has_method("play_loop_sfx_id") and mgr.get("sound_table") != null and bool(mgr.sound_table.get("loaded")):
+		mgr.call("play_loop_sfx_id", "mon_%d" % instance_id, sid)
+		_move_sfx_playing = true
+
+func _stop_move_loop() -> void:
+	if not _move_sfx_playing:
+		return
+	_move_sfx_playing = false
+	var mgr := _get_audio_manager()
+	if mgr != null and mgr.has_method("stop_loop_sfx"):
+		mgr.call("stop_loop_sfx", "mon_%d" % instance_id)
+
+func _set_mon_action(new_act: String) -> void:
+	if new_act != "walk":
+		_stop_move_loop()
+	if action != new_act:
+		action = new_act
+		_ot_ticks = 0
+		if new_act != "walk" and new_act != "stop":
+			_play_sfx_slot(new_act)
+
+func _find_ot_state(act: String, d_name: String) -> Dictionary:
+	if ot_states.is_empty():
+		return {}
+	var d_low := d_name.to_lower()
+	var lr := "right" if d_low == "right" else "left"
+	var wants: Array[String] = []
+	var avoid: Array[String] = []
+	match act:
+		"die":
+			if is_angry:
+				wants = ["angerdie", "die", "dead"]
+			else:
+				wants = ["die", "dead"]
+		"anger":
+			wants = ["anger", "angry"]
+			avoid = ["die"]
+		"beforeattack2", "beforeattack3":
+			wants = ["beforeattack2", "beforeattack3", "beforeattack", "before_attack"]
+		"beforeattack":
+			wants = ["beforeattack", "before_attack"]
+			avoid = ["beforeattack2", "beforeattack3"]
+		"attack2", "attack3":
+			wants = ["attack2", "attack3", "attack"]
+			avoid = ["beforeattack", "before_attack", "afterattack", "return"]
+		"afterattack":
+			wants = ["afterattack", "attackreturn", "stop", "blink"]
+		"attack":
+			wants = ["attack"]
+			avoid = ["beforeattack", "before_attack", "attack2", "attack3", "afterattack", "return"]
+		"damage":
+			wants = ["damage", "damaged"]
+		"lockin":
+			wants = ["lockin", "locking", "locked1", "locked"]
+			avoid = ["lockedout"]
+		"thaw":
+			wants = ["thaw", "lockedout"]
+		"hurrah":
+			wants = ["hurrah"]
+		"start", "appear":
+			wants = ["start", "appear", "00 in", " in"]
+			avoid = ["disappear", "lockin"]
+		"disappear", "out":
+			wants = ["disappear", "01 out", " out"]
+			avoid = ["lockedout"]
+		"stop", "blink":
+			wants = ["stop", "blink"]
+		_:
+			wants = ["walk", "move", "stop"]
+	var best: Dictionary = {}
+	var best_score := -1
+	for st_v in ot_states:
+		if not (st_v is Dictionary):
+			continue
+		var st: Dictionary = st_v
+		var sname := String(st.get("state", "")).to_lower()
+		var spr := String(st.get("sprite", "")).to_lower()
+		var hay := sname + " " + spr
+		var matched_idx := -1
+		for wi in range(wants.size()):
+			if hay.contains(wants[wi]):
+				matched_idx = wi
+				break
+		if matched_idx < 0:
+			continue
+		var penalty := 0
+		for av in avoid:
+			if hay.contains(av):
+				penalty += 4
+				break
+		var score := 10 - matched_idx * 2 - penalty
+		if hay.contains(d_low):
+			score += 3
+		elif hay.contains(lr):
+			score += 2
+		if score > best_score:
+			best_score = score
+			best = st
+	return best
+
+func _update_visuals() -> void:
+	z_index = calc_dynamic_z(position.y - map_origin.y, Z_SUB_BUCKET0)
+	if sp_visual == null:
+		return
+	if not ot_states.is_empty():
+		var sdb: Object = _get_sprite_db()
+		if sdb != null:
+			var st := _find_ot_state(action, MON_DIR_NAMES[dir])
+			if not st.is_empty():
+				var spr_path := String(st.get("sprite", ""))
+				var frames: Variant = st.get("frames", null)
+				var f_idx := 0
+				if frames is Array and not (frames as Array).is_empty():
+					var arr: Array = frames
+					var total_t := 0
+					for p in arr:
+						total_t += maxi(1, int(p[1])) if p is Array and (p as Array).size() >= 2 else 1
+					var cur_t := mini(_ot_ticks, maxi(0, total_t - 1)) if action == "die" else (_ot_ticks % maxi(1, total_t))
+					var acc := 0
+					for p in arr:
+						var dur := maxi(1, int(p[1])) if p is Array and (p as Array).size() >= 2 else 1
+						acc += dur
+						if cur_t < acc:
+							f_idx = int(p[0]) if p is Array and (p as Array).size() >= 1 else 0
+							break
+				var f: Dictionary = sdb.get_frame(spr_path, f_idx)
+				if f.is_empty():
+					f = sdb.get_frame(spr_path, 0)
+				if not f.is_empty() and f.get("texture") != null:
+					sp_visual.visible = true
+					sp_visual.texture = f.texture
+					sp_visual.position = -f.offset
+					return
+	super._update_visuals()
 
 func _resolve_sprite_path(act: String, d_name: String) -> String:
 	var d_low := d_name.to_lower()
@@ -365,19 +856,68 @@ func _resolve_sprite_path(act: String, d_name: String) -> String:
 	_sprite_path_cache[key] = selected
 	return selected
 
-func check_bomber_collision(bomber: Node) -> void:
-	if not alive or bomber == null:
+func intersects_bomb_cell(bomb_cell: Vector2i, bomb_owner_id: int = 0) -> bool:
+	# CA.exe sub_58F806 -> sub_729009 -> sub_71C8AD -> sub_5B90E6 case 8 (CollisionAttr.bomb)
+	if not alive or not collide_bomb:
+		return false
+	if bomb_owner_id == (-100 - instance_id):
+		return false
+	var cell_rect := Rect2(
+		map_origin.x + float(bomb_cell.x * CELL_SIZE),
+		map_origin.y + float(bomb_cell.y * CELL_SIZE),
+		float(CELL_SIZE),
+		float(CELL_SIZE)
+	)
+	var cw := maxf(20.0, float(collision_size.x))
+	var ch := maxf(20.0, float(collision_size.y))
+	var mon_center := position + Vector2(20.0, -20.0)
+	var mon_rect := Rect2(mon_center - Vector2(cw * 0.5, ch * 0.5), Vector2(cw, ch))
+	return mon_rect.intersects(cell_rect)
+
+func occupies_cell(target_cell: Vector2i) -> bool:
+	# Multi-cell body footprint check for Spring jump obstacle scan (sub_729826)
+	if not alive or not collide_user or CPatternHandlerClass.should_skip_collision(npc_type, script_state, npc_type_id):
+		return false
+	var cell_rect := Rect2(map_origin.x + float(target_cell.x * CELL_SIZE), map_origin.y + float(target_cell.y * CELL_SIZE), float(CELL_SIZE), float(CELL_SIZE))
+	var cw := maxf(20.0, float(collision_size.x))
+	var ch := maxf(20.0, float(collision_size.y))
+	var mon_center := position + Vector2(20.0, -20.0)
+	return Rect2(mon_center - Vector2(cw * 0.5, ch * 0.5), Vector2(cw, ch)).intersects(cell_rect)
+
+func check_bomber_collision(bomber: Node, knockback_blocked_cb: Callable = Callable()) -> void:
+	if not alive or not collide_user or bomber == null:
 		return
 	if CPatternHandlerClass.should_skip_collision(npc_type, script_state, npc_type_id):
 		return
 	if not bomber.get("alive") or bomber.get("in_bubble"):
+		return
+	# CA.exe sub_953675 (0x9536e0): skip AI bot slot (sub_59C61B), rescue invuln+blink (sub_596CE4), spring leap 31..34 (sub_592F29)
+	if bool(bomber.get("is_bot")):
+		return
+	if int(bomber.get("rescue_invuln_ticks")) > 0:
+		return
+	if int(bomber.get("spring_ticks")) > 0:
 		return
 	var half_w := maxf(24.0, float(collision_size.x) * 0.45)
 	var half_h := maxf(24.0, float(collision_size.y) * 0.45)
 	var mon_center := position + Vector2(20.0, -20.0)
 	var b_pos: Vector2 = bomber.position + Vector2(20.0, -20.0)
 	if absf(mon_center.x - b_pos.x) < half_w and absf(mon_center.y - b_pos.y) < half_h:
-		if touch_damage_lethal or CPatternHandlerClass.is_snowbear_charge_state(npc_type, script_state):
+		if mode_id == 22:
+			# CA.exe CGOMonSeason2Bomber::OnMonTouch (sub_7D737F -> sub_7D7113 -> sub_7D5A1B): -1 HP, 80t invuln, ±30px wall-checked knockback
+			if int(bomber.get("shield_ticks")) > 0 and not bool(bomber.get("shield_is_team")):
+				return
+			var kb_dx: float = 30.0 if b_pos.x > mon_center.x else -30.0
+			if bomber.has_method("apply_monster_hp_damage"):
+				bomber.apply_monster_hp_damage(1, 80, kb_dx, knockback_blocked_cb, grid_cols)
+		elif mode_id == 17:
+			# CA.exe CGORPGBomber::OnMonTouch (sub_7AF8E3): subtract mon.damage (sub_75DF90) from player HP
+			if bomber.has_method("apply_monster_hp_damage"):
+				bomber.apply_monster_hp_damage(touch_damage, 33, 0.0)
+		elif touch_damage_lethal or CPatternHandlerClass.is_snowbear_charge_state(npc_type, script_state):
+			# CA.exe sub_5AF0BD (0x5af0c0): personal Shield (sub_5A5423, type 1) blocks monster kill; TeamShield (sub_5A54B9) does not.
+			if int(bomber.get("shield_ticks")) > 0 and not bool(bomber.get("shield_is_team")):
+				return
 			if bomber.has_method("pop_kill"):
 				bomber.pop_kill()
 		else:
@@ -385,7 +925,7 @@ func check_bomber_collision(bomber: Node) -> void:
 				bomber.trap_in_bubble()
 
 func hit_by_flame(flame_cell: Vector2i) -> bool:
-	if not alive or hit_invuln_timer > 0.0:
+	if not alive or not collide_flames or hit_invuln_timer > 0.0:
 		return false
 	var rx := maxi(0, (collision_size.x / 40) / 2)
 	var ry := maxi(0, (collision_size.y / 40) / 2)
@@ -436,6 +976,26 @@ func compute_attack_cells(attack_info: Dictionary) -> Array[Vector2i]:
 			cells.append(Vector2i(clampi(off_cell.x, 0, grid_cols - 1), clampi(off_cell.y, 0, grid_rows - 1)))
 	return cells
 
+func play_hurrah() -> void:
+	# CA.exe CGONpcAttackMon state 33 Hurrah (0x75B984 -> this[357]) on player defeat
+	if not alive:
+		return
+	current_list_name = ""
+	_is_waiting = true
+	_set_mon_action("hurrah")
+	_update_visuals()
+
+func die() -> void:
+	if not alive:
+		return
+	_stop_move_loop()
+	alive = false
+	die_timer = 0.0
+	_ot_ticks = 0
+	action = "die"
+	_play_sfx_slot("die")
+	_update_visuals()
+
 func take_damage(amount: int = 1) -> void:
 	if not alive:
 		return
@@ -446,9 +1006,11 @@ func take_damage(amount: int = 1) -> void:
 	if hp <= 0:
 		die()
 		return
+	_play_sfx_slot("damage")
 	if anger_hp > 0 and hp <= anger_hp and not is_angry:
 		is_angry = true
 		move_speed = minf(240.0, move_speed * 1.25)
+		_play_sfx_slot("anger")
 		boss_angered.emit(self)
 		fire_trigger("bossanger")
 		_update_hp_bar()

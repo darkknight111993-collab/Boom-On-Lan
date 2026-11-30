@@ -1,0 +1,17 @@
+[remap]
+
+importer="font_data_bmfont"
+type="FontFile"
+uid="uid://bhhacmy2xisl3"
+path="res://.godot/imported/cxunibold.fnt-dc62ca82a47a283e28b00e59b4ddf37f.fontdata"
+
+[deps]
+
+source_file="res://fonts/cxunibold.fnt"
+dest_files=["res://.godot/imported/cxunibold.fnt-dc62ca82a47a283e28b00e59b4ddf37f.fontdata"]
+
+[params]
+
+fallbacks=[]
+compress=true
+scaling_mode=2

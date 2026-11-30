@@ -62,6 +62,7 @@ func _init() -> void:
 	loser.apply_character_attr("C02")
 	loser.alive = true
 	loser.player_id = 2
+	loser.team_id = 2
 	hh_comp.on_player_popped(loser)
 	for _t in range(47):
 		loser._on_tick()
