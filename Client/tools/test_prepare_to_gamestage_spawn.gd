@@ -173,6 +173,22 @@ func _initialize() -> void:
 	await process_frame
 	_check(mv4.game_mode_id == 14, "TV-SP7: group 95 override updates map_view.game_mode_id to 14 (got %d)" % mv4.game_mode_id)
 	_check(mv4._players.size() == 1, "TV-SP7: group 95 excludes N03 bot without explicit ai_char_id (got %d)" % mv4._players.size())
+	# Boss/StageClear 5.0s post-kill loot window verification
+	if is_instance_valid(mv4._start_banner):
+		mv4._start_banner.queue_free()
+		mv4._start_banner = null
+	if mv4._players.size() > 0:
+		mv4._players[0].start_ticks = 0
+	for m_node in mv4._monsters:
+		if is_instance_valid(m_node):
+			m_node.alive = false
+			mv4._monster_comp.on_monster_died(m_node)
+	mv4._check_match_status()
+	_check(not mv4._match_over and (mv4._loot_window_action == "win" or mv4._loot_window_action == "next_stage") and is_equal_approx(mv4._loot_window_timer, 5.0), "TV-SP7: Boss/StageClear defeat opens 5.0s loot window before win/next_stage (action=%s, timer=%.2f)" % [mv4._loot_window_action, mv4._loot_window_timer])
+	mv4._process(2.5)
+	_check(not mv4._match_over, "TV-SP7: Boss/StageClear stays playable at t=2.5s inside 5.0s loot window")
+	mv4._process(2.6)
+	_check(mv4._match_over, "TV-SP7: Boss/StageClear triggers win/next_stage after 5.0s loot window expires")
 	mv4.queue_free()
 
 	# MINOR-3: slot 1 occupied when is_2p == false spawns slot 1 bomber (no phantom Bot Bazzi)
@@ -320,7 +336,10 @@ func _initialize() -> void:
 	_check(not bot0.in_bubble, "TV-SP9: invincible Idol ignores flame hits during Stalker invasion (0x59C878)")
 	var prev_items: int = mv6._floating_items.size()
 	mv6._on_bomber_died(stalker_bot)
-	_check(mv6._floating_items.size() > prev_items and mv6._match_over, "TV-SP9: defeating Stalker drops Item/AIBattleEventReward gift box & triggers instant win")
+	_check(mv6._floating_items.size() > prev_items and not mv6._match_over and mv6._loot_window_action == "win" and is_equal_approx(mv6._loot_window_timer, 5.0), "TV-SP9: defeating Stalker drops Item/AIBattleEventReward & opens 5.0s loot window")
+	_check(not bool(bot0.get_meta("avoid_stalker_invincible", false)), "TV-SP9: Stalker defeat clears Idol invincibility (0x782EC3)")
+	mv6._process(5.05)
+	_check(mv6._match_over, "TV-SP9: 5.0s loot window expires and triggers win")
 	_check(
 		"Tò Mò" in CComponentAddOnAIClass.get_event_result_tip(1, true, ev_cfg)
 		and "Ông Già Noel" in CComponentAddOnAIClass.get_event_result_tip(2, true, ev_cfg)

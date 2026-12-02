@@ -119,11 +119,17 @@ func _test_tv_s8_shop_bomber_preview(shop: CShopItemManClass) -> void:
 	_assert(sb.cosmetics.slots[1] == "AvatarDeco/A02_10_0001" and sb.demo_action == CGOShopBomberClass.ACTION_USE_SPECIAL_ITEM, "TV-S8: try_on hat triggers UseSpecialItem")
 
 	# Verify SetBomb, UseShield, UseSpring, UseNormalItem demo transitions & return to Wait
+	sb.undo_preview()
+	_assert(not sb.visible, "TV-S9: CGOShopBomber in mini-arena is hidden by default during Wait (0x7EEC02)")
 	sb.try_on(shop.get_item_by_id("bomb_001"))
-	_assert(sb.demo_action == CGOShopBomberClass.ACTION_SET_BOMB, "TV-S9: try_on bomb triggers SetBomb")
-	for _i in range(50):
+	_assert(sb.visible and sb.demo_action == CGOShopBomberClass.ACTION_SET_BOMB, "TV-S9: try_on bomb shows CGOShopBomber and triggers SetBomb")
+	_assert(sb._preview_bomb_sprite.visible and absf(sb._preview_bomb_sprite.position.x) < 40.0, "TV-S9: preview bomb placed at bomber feet inside mini-arena")
+	for _i in range(35):
 		sb.tick_demo()
-	_assert(sb.demo_action == CGOShopBomberClass.ACTION_WAIT, "TV-S9: SetBomb completes back to Wait")
+	_assert(sb.in_bubble and is_equal_approx(sb.sp_bubble.modulate.a, 0.5) and sb.sp_static.scale == Vector2(0.85, 0.85), "TV-S9: SetBomb explosion traps bomber in 50% translucent bubble at 85% scale")
+	for _i in range(45):
+		sb.tick_demo()
+	_assert(sb.demo_action == CGOShopBomberClass.ACTION_WAIT and not sb.in_bubble and not sb.visible and sb.sp_static.scale == Vector2.ONE, "TV-S9: SetBomb completes 33-tick BomberLocked -> BomberRelease back to Wait (hidden)")
 
 	sb.try_on(shop.get_item_by_id("item_shield_10"))
 	_assert(sb.demo_action == CGOShopBomberClass.ACTION_USE_SHIELD, "TV-S9: try_on shield triggers UseShield")
@@ -150,5 +156,64 @@ func _test_tv_s8_shop_bomber_preview(shop: CShopItemManClass) -> void:
 	sb.try_on(shop.get_item_by_id("hat_cat_01"))
 	sb.undo_preview()
 	_assert(not sb.cosmetics.has_any_avatar_deco(), "TV-S8: CGOShopBomber undo_preview restores saved state")
+
+	# TV-S10: Shop layout parity & dynamic Assets/fx/Shop binding (Task 33)
+	var pg10: Dictionary = shop.get_page(shop.get_items("special"), 0, 10)
+	_assert(pg10["items"].size() == 10, "TV-S10: Shop grid page size is 10")
+	_assert(not sdb.get_frame("Shop/S_TabSpecial", 3).is_empty(), "TV-S10: S_TabSpecial active frame 3 bound")
+	_assert(not sdb.get_frame("Shop/S_ScrNumBack", 3).is_empty(), "TV-S10: S_ScrNumBack active frame 3 bound")
+	_assert(not sdb.get_frame("Shop/S_ScrNum", 33).is_empty(), "TV-S10: S_ScrNum active digit frame 33 bound")
+	_assert(not sdb.get_frame("Shop/S_MoneyCount", 0).is_empty(), "TV-S10: S_MoneyCount LCD digit 0 bound")
+	_assert(not sdb.get_frame("Shop/S_DlgBuy", 0).is_empty(), "TV-S10: S_DlgBuy bound")
+	_assert(not sdb.get_frame("Shop/S_DlgSearch", 0).is_empty(), "TV-S10: S_DlgSearch bound")
+	_assert(not sdb.get_button_textures("Shop/S_BtBuy", 0).is_empty(), "TV-S10: S_BtBuy 4-state button bound")
+	_assert(not sdb.get_button_textures("Shop/S_BtRent", 0).is_empty(), "TV-S10: S_BtRent 4-state button bound")
+	_assert(not sdb.get_frame("Shop/S_Main", 0).is_empty(), "TV-S10: S_Main featured view bound")
+	_assert(not sdb.get_button_textures("Shop/S_BtItemSlot01", 0).is_empty(), "TV-S10: S_BtItemSlot01 bound")
+	_assert(not sdb.get_button_textures("Shop/S_BtItemSlot02", 0).is_empty(), "TV-S10: S_BtItemSlot02 bound")
+
+	# TV-S11: UI preview z-index isolation & layer order
+	_assert(sb.ui_preview_mode and sb.z_index == 0, "TV-S11: CGOShopBomber keeps z_index=0 in UI preview mode")
+	_assert(sb.shadow.z_as_relative and sb.shadow.z_index == -1, "TV-S11: shadow uses relative z_index=-1 in UI preview")
+	_assert(sb.sp_id_deco.z_as_relative and sb.sp_id_deco.z_index == 7, "TV-S11: sp_id_deco uses relative z_index=7 in UI preview")
+	_assert(sb.sp_char_deco.z_index == 1 and sb.sp_char_deco.get_index() > sb._deco_layer.get_index(), "TV-S11: sp_char_deco renders above character body & deco layer")
+
+	# TV-S12: Try-on continuous cosmetic animation (CharDeco, IDDeco, AvatarDeco Hurrah)
+	sb.try_on(shop.get_item_by_id("hat_cat_01"))
+	_assert(sb.cur_state_idx == CGOShopBomberClass.STATE_HURRAH, "TV-S12: try_on hat enters STATE_HURRAH")
+	sb.try_on(shop.get_item_by_id("chardeco_wiz"))
+	var cd_tex0: Texture2D = sb.sp_char_deco.texture
+	for _i in range(4):
+		sb.tick_demo()
+	_assert(sb.sp_char_deco.visible and sb.sp_char_deco.texture != null and sb.sp_char_deco.texture != cd_tex0, "TV-S12: CharDeco advances animation frames immediately on try_on")
+	sb.try_on(shop.get_item_by_id("iddeco_001"))
+	_assert(sb.sp_id_deco.visible and sb.sp_id_deco.texture != null, "TV-S12: IDDeco visible in Shop preview even when name_lbl is hidden")
+
 	sb.queue_free()
 	sdb.queue_free()
+
+	# TV-S13: Re-grouped Shop sub-tabs & CUserInventoryMan slot conflict clearing (0x8BE9E1)
+	for pair: Array in [["item", "face"], ["item", "upper"], ["item", "pants"], ["item", "back"], ["item", "shoes"], ["set", "cloth"], ["set", "set_21"]]:
+		var sub_items: Array[Dictionary] = shop.get_items(str(pair[0]), str(pair[1]))
+		_assert(not sub_items.is_empty(), "TV-S13: group %s/%s has items (%d)" % [str(pair[0]), str(pair[1]), sub_items.size()])
+
+	var inv_conf := CUserInventoryManClass.new()
+	var pants_item: Dictionary = shop.get_items("item", "pants")[0]
+	var shoes_item: Dictionary = shop.get_items("item", "shoes")[0]
+	var cloth_item: Dictionary = shop.get_items("set", "cloth")[0]
+	inv_conf.equip_item(pants_item)
+	inv_conf.equip_item(shoes_item)
+	_assert(str(inv_conf.equipped_cosmetics["pants"]) != "" and str(inv_conf.equipped_cosmetics["shoes"]) != "", "TV-S13: pants & shoes equipped")
+	inv_conf.equip_item(cloth_item)
+	_assert(str(inv_conf.equipped_cosmetics["cloth"]) != "" and str(inv_conf.equipped_cosmetics["pants"]) == "" and str(inv_conf.equipped_cosmetics["shoes"]) == "", "TV-S13: equipping cloth(41) clears conflicting pants(40) & shoes(60)")
+	inv_conf.equip_item({"id": "cd_a", "slot_type": "char_deco", "item_code": "CharDeco/CharDeco_A0015"})
+	_assert(str(inv_conf.equipped_cosmetics["cloth"]) == "" and str(inv_conf.equipped_cosmetics["char_deco"]) == "CharDeco/CharDeco_A0015", "TV-S13: CharDeco_A(0) clears conflicting cloth(41)")
+	inv_conf.equip_item({"id": "hat_c02", "slot_type": "hat", "item_code": "AvatarDeco/A02_10_0001"})
+	var cleared_compat: Array[String] = inv_conf.filter_incompatible_avatar_cosmetics("Character/C00")
+	_assert(cleared_compat.has("hat") and str(inv_conf.equipped_cosmetics["hat"]) == "", "TV-S13: switching char to C00 clears incompatible A02 hat")
+
+	# TV-S14: Character selector popup assets (S_DlgSelecChar_1 + S_SelChara00..15)
+	var sdb_pop := SpriteDBScript.new()
+	_assert(not sdb_pop.get_frame("Shop/S_DlgSelecChar_1", 0).is_empty(), "TV-S14: Shop/S_DlgSelecChar_1 popup frame bound")
+	_assert(not sdb_pop.get_button_textures("Shop/S_SelChara00", 0).is_empty(), "TV-S14: Shop/S_SelChara00 button bound")
+	sdb_pop.free()

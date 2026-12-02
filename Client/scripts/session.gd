@@ -60,10 +60,19 @@ func get_inventory_man() -> CUserInventoryManClass:
 		_inventory_man.equipped_cosmetics["character"] = selected_char
 		_inventory_man.equipped_cosmetics["bomb_skin"] = equipped_bomb_skin
 		_inventory_man.equipped_cosmetics["hat"] = equipped_hat
-		_inventory_man.equipped_cosmetics["cloth"] = equipped_cloth
 		_inventory_man.equipped_cosmetics["face"] = equipped_face
+		_inventory_man.equipped_cosmetics["upper"] = equipped_upper
+		_inventory_man.equipped_cosmetics["pants"] = equipped_pants
+		_inventory_man.equipped_cosmetics["back"] = equipped_back
+		_inventory_man.equipped_cosmetics["shoes"] = equipped_shoes
+		_inventory_man.equipped_cosmetics["set_21"] = equipped_set_21
+		_inventory_man.equipped_cosmetics["cloth"] = equipped_cloth
+		_inventory_man.equipped_cosmetics["full_set"] = equipped_full_set
 		_inventory_man.equipped_cosmetics["char_deco"] = equipped_char_deco
 		_inventory_man.equipped_cosmetics["id_deco"] = equipped_id_deco
+		_inventory_man.equipped_cosmetics["flag"] = equipped_flag
+		_inventory_man.equipped_cosmetics["kill_effect"] = equipped_kill_effect
+		_inventory_man.equipped_cosmetics["pet"] = equipped_pet
 		_inventory_man.equipped_cosmetics["mount"] = equipped_mount
 	return _inventory_man
 
@@ -74,10 +83,19 @@ func sync_from_inventory() -> void:
 	selected_char = str(inv.equipped_cosmetics.get("character", selected_char))
 	equipped_bomb_skin = str(inv.equipped_cosmetics.get("bomb_skin", "Bomb/Bomb00"))
 	equipped_hat = str(inv.equipped_cosmetics.get("hat", ""))
-	equipped_cloth = str(inv.equipped_cosmetics.get("cloth", ""))
 	equipped_face = str(inv.equipped_cosmetics.get("face", ""))
+	equipped_upper = str(inv.equipped_cosmetics.get("upper", ""))
+	equipped_pants = str(inv.equipped_cosmetics.get("pants", ""))
+	equipped_back = str(inv.equipped_cosmetics.get("back", ""))
+	equipped_shoes = str(inv.equipped_cosmetics.get("shoes", ""))
+	equipped_set_21 = str(inv.equipped_cosmetics.get("set_21", ""))
+	equipped_cloth = str(inv.equipped_cosmetics.get("cloth", ""))
+	equipped_full_set = str(inv.equipped_cosmetics.get("full_set", ""))
 	equipped_char_deco = str(inv.equipped_cosmetics.get("char_deco", ""))
 	equipped_id_deco = str(inv.equipped_cosmetics.get("id_deco", ""))
+	equipped_flag = str(inv.equipped_cosmetics.get("flag", ""))
+	equipped_kill_effect = str(inv.equipped_cosmetics.get("kill_effect", ""))
+	equipped_pet = str(inv.equipped_cosmetics.get("pet", ""))
 	equipped_mount = str(inv.equipped_cosmetics.get("mount", ""))
 
 func apply_room_to_session(room: Dictionary) -> void:
@@ -94,10 +112,19 @@ func apply_room_to_session(room: Dictionary) -> void:
 var equipped_bomb_skin := "Bomb/Bomb00" # e.g. "charte/BombDeco/Bomb001"
 var equipped_mount := "" # e.g. "Ship/Tank", "Ship/Octopus0", "Ship/Turtle0"
 var equipped_hat := "" # e.g. "charte/AvatarDeco/A02_10_0001_0"
-var equipped_cloth := ""
 var equipped_face := ""
+var equipped_upper := ""
+var equipped_pants := ""
+var equipped_back := ""
+var equipped_shoes := ""
+var equipped_set_21 := ""
+var equipped_cloth := ""
+var equipped_full_set := ""
 var equipped_char_deco := ""
 var equipped_id_deco := "emote/IDDeco/IDDeco_C001"
+var equipped_flag := ""
+var equipped_kill_effect := ""
+var equipped_pet := ""
 var equipped_fanfare := "emote/Fanfare/Fanfare000"
 var equipped_afterimage_style: int = 255 # 255 = none; slot 8 style ID (0x5A7C19)
 var equipped_afterimage_speed_boost: bool = false # slot 8 variant 1 speed boost (0x594D68)
@@ -200,7 +227,13 @@ func get_winrate() -> float:
 func get_profile_stats_text() -> String:
 	return "Cấp %d   %.1f%%" % [level, get_winrate()]
 
+func get_map_vi_info(map_code: String) -> Dictionary:
+	return get_map_man().get_map_vi_info(map_code)
+
 func get_map_name_vn(map_code: String) -> String:
+	var vi_name: String = get_map_man().get_map_name_vi(map_code)
+	if vi_name != "":
+		return vi_name
 	_ensure_locale()
 	var m: Variant = _locale.get("maps", {}).get(map_code, null)
 	return str(m.name_vn) if m is Dictionary and m.has("name_vn") else map_code

@@ -11,6 +11,7 @@ signal create_object_requested(obj_class: int, spawn_cell: Vector2i)
 signal attack_requested(mon: CGOBossMon, attack_info: Dictionary)
 signal order_script_requested(target_class: int, action_list_name: String)
 signal say_requested(mon: CGOBossMon, text: String)
+signal shell_kicked(mon: CGOBossMon, pos: Vector2)
 
 const CStageClearScriptClass = preload("res://scripts/modes/c_stage_clear_script.gd")
 const CPatternHandlerClass = preload("res://scripts/objects/c_pattern_handler.gd")
@@ -53,6 +54,10 @@ var _ot_ticks: int = 0
 var _die_duration: float = 0.7
 var _move_sfx_playing: bool = false
 var script_state: int = 0 # Used by CNpcCollideStrategy overrides
+var additional_defense_percent: int = 0
+var _freeze_timer: float = 0.0
+var _shell_slide_dir: int = -1
+const SHELL_SLIDE_SPEED := 360.0
 
 var triggers: Dictionary = {}
 var action_lists: Dictionary = {}
@@ -72,6 +77,7 @@ var _last_decision_cell: Vector2i = Vector2i(-1, -1)
 var _is_waiting: bool = false
 var _scripted_move_steps: int = 0
 var _scripted_move_dir: int = -1
+var _scripted_move_target: Vector2i = Vector2i(-1, -1)
 var trigger_options: Dictionary = {}
 var last_say_text: String = ""
 
@@ -247,7 +253,12 @@ func _begin_current_action() -> void:
 			"setstate":
 				if act.has("speed"):
 					var spd := float(act.get("speed", "4"))
-					move_speed = clampf(spd * 22.0, 32.0, 240.0)
+					move_speed = clampf(spd * (1000.0 / 30.0), 32.0, 280.0)
+				if act.has("anger"):
+					is_angry = CStageClearScriptClass._parse_bool_attr(String(act.get("anger", "0")), false)
+					_update_hp_bar()
+				if act.has("additionaldefensepercent"):
+					additional_defense_percent = clampi(int(act.get("additionaldefensepercent", "0")), 0, 100)
 				current_action_idx += 1
 			"pattern":
 				active_pattern_func = String(act.get("func", "free")).to_lower()
@@ -268,15 +279,27 @@ func _begin_current_action() -> void:
 				action = "attack"
 				if afunc == "roll" or afunc == "directattack":
 					var rush_spd := float(act.get("speed", "7"))
-					move_speed = clampf(rush_spd * 24.0, 80.0, 260.0)
+					move_speed = clampf(rush_spd * (1000.0 / 30.0), 80.0, 280.0)
+					_scripted_move_target = Vector2i(-1, -1)
+					_scripted_move_dir = -1
+					_scripted_move_steps = 0
 					var dir_str := String(act.get("direction", "")).to_lower()
-					match dir_str:
-						"down": dir = 0
-						"up": dir = 1
-						"left": dir = 2
-						"right": dir = 3
-					action_timer = 0.8
+					if not dir_str.is_empty():
+						dir = _parse_dir_name(dir_str, dir)
+						_scripted_move_dir = dir
+					elif act.has("dest"):
+						var d_val := int(act.get("dest", "0"))
+						if d_val != 0:
+							if dir == 0 or dir == 1:
+								dir = 0 if d_val > 0 else 1
+							else:
+								dir = 3 if d_val > 0 else 2
+							_scripted_move_dir = dir
+							_scripted_move_steps = absi(d_val)
+							_last_decision_cell = Vector2i(-1, -1)
+					action_timer = maxf(0.4, (float(_scripted_move_steps) * float(CELL_SIZE)) / move_speed + 0.15) if _scripted_move_steps > 0 else 0.8
 					_is_waiting = false
+					return
 				else:
 					action_timer = 0.45
 					_is_waiting = true
@@ -284,6 +307,7 @@ func _begin_current_action() -> void:
 					"func": afunc,
 					"power": maxi(1, int(act.get("power", "2"))),
 					"pos": String(act.get("pos", act.get("pos00", ""))),
+					"dest": String(act.get("dest", "")).to_lower(),
 					"direction": String(act.get("direction", "")).to_lower(),
 					"dist": maxi(1, int(act.get("dist", "2"))),
 					"forwarddistance": int(act.get("forwarddistance", "0")),
@@ -302,16 +326,35 @@ func _begin_current_action() -> void:
 				dir = _parse_dir_name(String(act.get("direction", "")), dir)
 				current_action_idx += 1
 			"move":
-				var m_dir := _parse_dir_name(String(act.get("direction", "")), dir)
-				dir = m_dir
-				_scripted_move_dir = m_dir
-				_scripted_move_steps = maxi(1, int(act.get("len", "1")))
-				_last_decision_cell = cell
+				var mfunc := String(act.get("func", "")).to_lower()
 				var t_ms := maxi(100, int(act.get("timeout", "1000")))
 				action_timer = float(t_ms) / 1000.0
 				_is_waiting = false
+				var has_pos_target := (mfunc in ["absolute", "absolute2", "relative"] and act.has("pos")) or (mfunc == "absolutex" and act.has("posx")) or (mfunc == "absolutey" and act.has("posy"))
+				if has_pos_target and not act.has("direction"):
+					var tgt := cell
+					if mfunc == "absolute" or mfunc == "absolute2":
+						tgt = CStageClearScriptClass.parse_pos_attr(String(act.get("pos", "%d,%d" % [cell.x, cell.y])))
+					elif mfunc == "relative":
+						tgt = cell + CStageClearScriptClass.parse_pos_attr(String(act.get("pos", "0,0")))
+					elif mfunc == "absolutex":
+						tgt = Vector2i(int(act.get("posx", str(cell.x))), cell.y)
+					elif mfunc == "absolutey":
+						tgt = Vector2i(cell.x, int(act.get("posy", str(cell.y))))
+					_scripted_move_target = Vector2i(clampi(tgt.x, 0, grid_cols - 1), clampi(tgt.y, 0, grid_rows - 1))
+					_scripted_move_dir = -1
+					_scripted_move_steps = 0
+					_last_decision_cell = Vector2i(-1, -1)
+				else:
+					var m_dir := _parse_dir_name(String(act.get("direction", "")), dir)
+					dir = m_dir
+					_scripted_move_dir = m_dir
+					_scripted_move_steps = maxi(1, int(act.get("len", "1")))
+					_scripted_move_target = Vector2i(-1, -1)
+					_last_decision_cell = cell
 				return
 			"playanim":
+				var pfunc := String(act.get("func", "playandwait")).to_lower()
 				var ani := String(act.get("anitype", "attack")).to_lower()
 				var cnt := maxi(1, int(act.get("count", "1")))
 				var target_act := "attack"
@@ -332,7 +375,12 @@ func _begin_current_action() -> void:
 					target_act = "disappear"
 				elif ani.contains("damage"):
 					target_act = "damage"
-				_set_mon_action(target_act)
+				if pfunc != "waitonly":
+					_set_mon_action(target_act)
+				if pfunc == "playonly":
+					_is_waiting = false
+					current_action_idx += 1
+					continue
 				var st_ani := _find_ot_state(target_act, MON_DIR_NAMES[dir])
 				if not st_ani.is_empty():
 					action_timer = maxf(0.15, float(cnt) * _calc_ot_state_seconds(st_ani))
@@ -429,6 +477,8 @@ func _begin_current_action() -> void:
 		current_action_idx = 0
 		_is_waiting = false
 		action_timer = 0.05
+	else:
+		_is_waiting = false
 
 func step_script_ai(delta: float, is_cell_blocked: Callable, players: Array = [], monsters: Array = []) -> void:
 	if hit_invuln_timer > 0.0:
@@ -474,12 +524,52 @@ func step_script_ai(delta: float, is_cell_blocked: Callable, players: Array = []
 					fire_trigger("approach")
 					break
 
+	if _shell_slide_dir >= 0:
+		_stop_move_loop()
+		var s_step := SHELL_SLIDE_SPEED * delta
+		var res := clamp_move_simple(position - map_origin, _shell_slide_dir, s_step, grid_cols, grid_rows, is_cell_blocked)
+		position = map_origin + (res["pos"] as Vector2)
+		var nc := clampi(int(round((position.x - map_origin.x) / float(CELL_SIZE))), 0, grid_cols - 1)
+		var nr := clampi(int(round((position.y - map_origin.y - 39.0) / float(CELL_SIZE))), 0, grid_rows - 1)
+		if nc != cell.x or nr != cell.y:
+			cell = Vector2i(nc, nr)
+		_update_visuals()
+		_update_hp_bar()
+		var my_center := position + Vector2(20.0, -20.0)
+		for mt in monsters:
+			var other: Variant = mt.get("node", null) if mt is Dictionary else mt
+			if other != null and is_instance_valid(other) and other != self and bool(other.get("alive")):
+				var o_pos: Vector2 = other.position + Vector2(20.0, -20.0)
+				var o_sz: Vector2i = other.get("collision_size") if other.get("collision_size") is Vector2i else Vector2i(40, 40)
+				if absf(my_center.x - o_pos.x) < maxf(24.0, float(o_sz.x) * 0.5) and absf(my_center.y - o_pos.y) < maxf(24.0, float(o_sz.y) * 0.5):
+					# shortcut: server-side ram damage is server-only (0x73F353/0x9522DE), using 3 HP for offline parity; upgrade if golden value recorded
+					if other.has_method("take_damage"):
+						other.take_damage(3)
+					_end_shell_slide()
+					return
+		if bool(res["blocked"]):
+			_end_shell_slide()
+		return
+
+	if _freeze_timer > 0.0:
+		_freeze_timer = maxf(0.0, _freeze_timer - delta)
+		_stop_move_loop()
+		_update_visuals()
+		_update_hp_bar()
+		if _freeze_timer <= 0.0:
+			script_state = 0
+			_is_waiting = false
+			_set_mon_action("walk")
+			fire_trigger("selfreleased")
+		return
+
 	if not current_list_name.is_empty():
 		action_timer -= delta
 		if action_timer <= 0.0:
 			_set_mon_action("walk")
 			_scripted_move_steps = 0
 			_scripted_move_dir = -1
+			_scripted_move_target = Vector2i(-1, -1)
 			current_action_idx += 1
 			_begin_current_action()
 
@@ -498,9 +588,17 @@ func step_script_ai(delta: float, is_cell_blocked: Callable, players: Array = []
 	var anchor_curr := get_cell_anchor(cell.x, cell.y)
 	var step := move_speed * delta
 	var near_center := absf(position.x - anchor_curr.x) <= step + 2.0 and absf(position.y - anchor_curr.y) <= step + 2.0
+	if near_center and _scripted_move_target.x >= 0 and cell == _scripted_move_target:
+		_scripted_move_target = Vector2i(-1, -1)
+		action_timer = 0.0
 	if near_center and cell != _last_decision_cell:
 		_last_decision_cell = cell
-		if _scripted_move_steps > 0 and _scripted_move_dir >= 0:
+		if _scripted_move_target.x >= 0:
+			var tgt_px := get_cell_anchor(_scripted_move_target.x, _scripted_move_target.y)
+			var pat_t := CPatternHandlerClass.step_chase(cell, position, CPatternHandlerClass.from_bomber_dir(dir), [{"cell": _scripted_move_target, "pos": tgt_px, "alive": true}], 0, is_cell_blocked, grid_cols, grid_rows)
+			if pat_t >= 0:
+				dir = CPatternHandlerClass.to_bomber_dir(pat_t)
+		elif _scripted_move_steps > 0 and _scripted_move_dir >= 0:
 			dir = _scripted_move_dir
 			_scripted_move_steps -= 1
 			if _scripted_move_steps <= 0:
@@ -715,6 +813,9 @@ func _find_ot_state(act: String, d_name: String) -> Dictionary:
 		"lockin":
 			wants = ["lockin", "locking", "locked1", "locked"]
 			avoid = ["lockedout"]
+		"spin":
+			wants = ["kicked" + d_low, "spin" + d_low, "spin", "kicked", "lockin", "locking"]
+			avoid = ["lockedout"]
 		"thaw":
 			wants = ["thaw", "lockedout"]
 		"hurrah":
@@ -884,8 +985,45 @@ func occupies_cell(target_cell: Vector2i) -> bool:
 	var mon_center := position + Vector2(20.0, -20.0)
 	return Rect2(mon_center - Vector2(cw * 0.5, ch * 0.5), Vector2(cw, ch)).intersects(cell_rect)
 
+func is_kickable_shell_mon() -> bool:
+	return npc_type_id in [20, 50, 51] # StarFishMon (0xe41558), PebbleSnow / MonCrocodile (0x44D13E)
+
+func kick_shell(k_dir: int) -> void:
+	if not alive or not is_kickable_shell_mon():
+		return
+	var d := clampi(k_dir, 0, 3)
+	dir = d
+	_shell_slide_dir = d
+	_freeze_timer = 0.0
+	_is_waiting = false
+	script_state = (15 + d) if npc_type_id in [50, 51] else (14 + d) # 0x44d2ba / 0x767cf1
+	_set_mon_action("spin")
+	shell_kicked.emit(self, position)
+
+func _end_shell_slide() -> void:
+	_shell_slide_dir = -1
+	script_state = 19 if npc_type_id in [50, 51] else 18 # 0x44ca6b / 0x76789d
+	die()
+
 func check_bomber_collision(bomber: Node, knockback_blocked_cb: Callable = Callable()) -> void:
 	if not alive or not collide_user or bomber == null:
+		return
+	if is_kickable_shell_mon() and script_state in [11, 12, 13, 14] and _shell_slide_dir < 0:
+		if bool(bomber.get("alive")) and not bool(bomber.get("in_bubble")):
+			var half_w := maxf(24.0, float(collision_size.x) * 0.45)
+			var half_h := maxf(24.0, float(collision_size.y) * 0.45)
+			var mc := position + Vector2(20.0, -20.0)
+			var bp: Vector2 = bomber.position + Vector2(20.0, -20.0)
+			if absf(mc.x - bp.x) < half_w and absf(mc.y - bp.y) < half_h:
+				var dx := mc.x - bp.x
+				var dy := mc.y - bp.y
+				var k_dir := int(bomber.get("dir")) if bomber.get("dir") != null else dir
+				if absf(dx) > 2.0 or absf(dy) > 2.0:
+					if absf(dx) >= absf(dy):
+						k_dir = 3 if dx > 0.0 else 2
+					else:
+						k_dir = 0 if dy > 0.0 else 1
+				kick_shell(k_dir)
 		return
 	if CPatternHandlerClass.should_skip_collision(npc_type, script_state, npc_type_id):
 		return
@@ -925,11 +1063,18 @@ func check_bomber_collision(bomber: Node, knockback_blocked_cb: Callable = Calla
 				bomber.trap_in_bubble()
 
 func hit_by_flame(flame_cell: Vector2i) -> bool:
-	if not alive or not collide_flames or hit_invuln_timer > 0.0:
+	if not alive or not collide_flames or hit_invuln_timer > 0.0 or additional_defense_percent >= 100:
 		return false
 	var rx := maxi(0, (collision_size.x / 40) / 2)
 	var ry := maxi(0, (collision_size.y / 40) / 2)
-	if absi(flame_cell.x - cell.x) <= rx and absi(flame_cell.y - cell.y) <= ry:
+	var in_grid_range := absi(flame_cell.x - cell.x) <= rx and absi(flame_cell.y - cell.y) <= ry
+	if not in_grid_range:
+		var cell_rect := Rect2(map_origin.x + float(flame_cell.x * CELL_SIZE), map_origin.y + float(flame_cell.y * CELL_SIZE), float(CELL_SIZE), float(CELL_SIZE))
+		var cw := maxf(20.0, float(collision_size.x))
+		var ch := maxf(20.0, float(collision_size.y))
+		var mon_rect := Rect2((position + Vector2(20.0, -20.0)) - Vector2(cw * 0.5, ch * 0.5), Vector2(cw, ch))
+		in_grid_range = mon_rect.intersects(cell_rect)
+	if in_grid_range:
 		hit_invuln_timer = 0.45 if is_boss else 0.15
 		take_damage(1)
 		return true
@@ -941,13 +1086,24 @@ func compute_attack_cells(attack_info: Dictionary) -> Array[Vector2i]:
 	var origin: Vector2i = attack_info.get("cell", cell)
 	var fp: Dictionary = attack_info.get("fire_pos", fire_pos)
 	match afunc:
-		"directiondest", "fallingrock", "fallingrocksnow", "avalanchesnow", "createmonmissile":
+		"directiondest", "createmonmissile":
 			var p_str := String(attack_info.get("pos", ""))
 			if not p_str.is_empty():
 				var p := CStageClearScriptClass.parse_pos_attr(p_str)
 				cells.append(Vector2i(clampi(p.x, 0, grid_cols - 1), clampi(p.y, 0, grid_rows - 1)))
 			else:
 				cells.append(origin)
+		"fallingrock", "fallingrocksnow", "avalanchesnow":
+			var p_str := String(attack_info.get("pos", ""))
+			if not p_str.is_empty():
+				var p := CStageClearScriptClass.parse_pos_attr(p_str)
+				cells.append(Vector2i(clampi(p.x, 0, grid_cols - 1), clampi(p.y, 0, grid_rows - 1)))
+			else:
+				var fwd := maxi(0, int(attack_info.get("forwarddistance", 0)))
+				var dv: Vector2 = MON_DIR_VECTORS[clampi(int(attack_info.get("dir", dir)), 0, 3)]
+				var iv := Vector2i(int(dv.x), int(dv.y))
+				var tc := origin + iv * fwd
+				cells.append(Vector2i(clampi(tc.x, 0, grid_cols - 1), clampi(tc.y, 0, grid_rows - 1)))
 		"rectangle":
 			var d := maxi(1, int(attack_info.get("dist", 2)))
 			for off in [Vector2i(-d, -d), Vector2i(d, -d), Vector2i(-d, d), Vector2i(d, d)]:
@@ -963,7 +1119,14 @@ func compute_attack_cells(attack_info: Dictionary) -> Array[Vector2i]:
 				if c.x >= 0 and c.x < grid_cols and c.y >= 0 and c.y < grid_rows:
 					cells.append(c)
 		"nuclearbomb":
-			cells.append(Vector2i(clampi(origin.x, 0, grid_cols - 1), clampi(origin.y, 0, grid_rows - 1)))
+			var p_str := String(attack_info.get("pos", ""))
+			if not p_str.is_empty():
+				var np := CStageClearScriptClass.parse_pos_attr(p_str)
+				cells.append(Vector2i(clampi(np.x, 0, grid_cols - 1), clampi(np.y, 0, grid_rows - 1)))
+			elif String(attack_info.get("dest", "")).to_lower() == "random":
+				cells.append(Vector2i(randi() % grid_cols, randi() % grid_rows))
+			else:
+				cells.append(Vector2i(clampi(origin.x, 0, grid_cols - 1), clampi(origin.y, 0, grid_rows - 1)))
 		_:
 			# Default / direction / autokick: use fire_pos offsets along facing direction
 			var f_dir := clampi(int(attack_info.get("dir", dir)), 0, 3)
@@ -997,8 +1160,23 @@ func die() -> void:
 	_update_visuals()
 
 func take_damage(amount: int = 1) -> void:
-	if not alive:
+	if not alive or _shell_slide_dir >= 0:
 		return
+	if is_kickable_shell_mon():
+		if script_state < 11 or script_state > 14:
+			script_state = 11
+			_freeze_timer = 5.0
+			_is_waiting = true
+			_set_mon_action("lockin")
+			fire_trigger("selfdamaged")
+			return
+		elif npc_type_id in [50, 51] and script_state < 14:
+			script_state += 1
+			_freeze_timer = 5.0
+			_is_waiting = true
+			_set_mon_action("lockin")
+			fire_trigger("selfdamaged")
+			return
 	hp = maxi(0, hp - amount)
 	hit_flash_timer = 0.2
 	boss_damaged.emit(self, hp)
@@ -1014,3 +1192,11 @@ func take_damage(amount: int = 1) -> void:
 		boss_angered.emit(self)
 		fire_trigger("bossanger")
 		_update_hp_bar()
+	elif npc_type_id == 6 and _freeze_timer <= 0.0 and triggers.has("selfreleased"):
+		_freeze_timer = 4.0
+		script_state = 19
+		_is_waiting = true
+		_set_mon_action("lockin")
+		fire_trigger("selfdamaged")
+	else:
+		fire_trigger("selfdamaged")

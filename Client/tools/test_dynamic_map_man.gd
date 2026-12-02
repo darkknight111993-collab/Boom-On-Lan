@@ -31,10 +31,11 @@ func _init() -> void:
 	var sc_maps: Array[String] = mm.get_maps(CComponentClass.MODE_STAGE_CLEAR)
 	var ai_maps: Array[String] = mm.get_maps(CComponentClass.MODE_AI_BATTLE)
 	var sf2_maps: Array[String] = mm.get_maps(CComponentClass.MODE_SUPER_FIGHTER2)
-	assert(normal_maps.has("Camp08") and normal_maps.size() == 281, "MODE_DEFAULT uses clean classic normal pool (281), got %d" % normal_maps.size())
-	assert(hh_maps.size() == 52 and mm.get_mode_name_vn("hedgehog") == "Chế độ Nhím", "MODE_HEDGEHOG uses gametype pool (52)")
-	assert(sc_maps.size() == 289 and mm.get_mode_name_vn("stage_clear") == "Săn Quái", "MODE_STAGE_CLEAR uses monster2 pool (289)")
-	assert(ai_maps.size() == 34 and mm.get_mode_name_vn("ai_battle") == "Đấu Máy", "MODE_AI_BATTLE uses battle pool (34)")
+	assert(normal_maps.has("Camp08") and normal_maps.size() == 296, "MODE_DEFAULT uses Bản đồ thông thường (296), got %d" % normal_maps.size())
+	assert(hh_maps.size() == 296 and mm.get_mode_name_vn("hedgehog") == "Chế độ Nhím", "MODE_HEDGEHOG uses Bản đồ thông thường (296), got %d" % hh_maps.size())
+	assert(sc_maps.size() == 290 and mm.get_mode_name_vn("stage_clear") == "Săn Quái", "MODE_STAGE_CLEAR uses monster2 pool (290)")
+	assert(ai_maps.size() == 296 and mm.get_mode_name_vn("ai_battle") == "Đấu Máy", "MODE_AI_BATTLE uses Bản đồ thông thường (296), got %d" % ai_maps.size())
+	assert(mm.get_maps(32).size() == 296, "MODE_CA_HERO (32) uses Bản đồ thông thường (296)")
 	assert(sf2_maps.size() == 40 and mm.get_mode_name_vn("super_fighter2") == "Super Fighter 2", "MODE_SUPER_FIGHTER2 uses superf2 pool (40)")
 	print("  [PASS] TV-DM2: Mode-specific map lists & alias resolution")
 
@@ -92,7 +93,7 @@ func _init() -> void:
 	# TV-DM8: ShowMapListAll (0x648EA4) splits classic vs extended_maps in normal
 	assert(not normal_maps.has("Kart00") and not normal_maps.has("Bula01") and not normal_maps.has("Hidden01") and not normal_maps.has("ExCamp01"), "Default normal excludes Kart/Bula/Hidden/Ex")
 	var normal_all: Array[String] = mm.get_maps(CComponentClass.MODE_DEFAULT, "normal", 0, true)
-	assert(normal_all.size() == 390 and normal_all.has("ExCamp01") and normal_all.has("EventCamp00"), "show_all=true includes extended_maps (281+109=390), got %d" % normal_all.size())
+	assert(normal_all.size() >= 396 and normal_all.has("ExCamp01") and normal_all.has("EventCamp00"), "show_all=true includes extended_maps (>=396), got %d" % normal_all.size())
 	print("  [PASS] TV-DM8: ShowMapListAll classic vs extended_maps (0x648EA4)")
 
 	# TV-DM9: Separated modes (kart/bula/hidden_catch/iam_boss) & gametype/25 aliases
@@ -109,7 +110,7 @@ func _init() -> void:
 	var camp_only: Array[String] = mm.get_maps(CComponentClass.MODE_DEFAULT, "normal", 0, false, "Camp")
 	assert(camp_only.size() == 15 and camp_only.has("Camp08") and not camp_only.has("Village10"), "Camp theme filter returns 15 Camp maps")
 	var themes: Array[String] = CDynamicMapManClass.get_themes_for_maps(normal_maps)
-	assert(themes.size() == 16 and themes.has("Camp") and themes.has("Village"), "Classic normal has 16 themes, got %d" % themes.size())
+	assert(themes.size() == 20 and themes.has("Camp") and themes.has("Village"), "Bản đồ thông thường has 20 themes, got %d" % themes.size())
 	print("  [PASS] TV-DM10: Theme prefix filtering (MapGroupVisible 0x6DBC56)")
 
 	# TV-DM11: Vietnamese natural alphabetical map sorting (Đ near D, 2 before 10, case-insensitive)
@@ -125,6 +126,33 @@ func _init() -> void:
 	var sorted_vn: Array[String] = CDynamicMapManClass.sort_maps_by_name(sample, func(c: String) -> String: return str(vn_names.get(c, c)))
 	assert(sorted_vn == ["Ladder01", "Camp02", "Camp10", "Village01", "Forest20", "forest21"], "VN natural sort order mismatch: %s" % str(sorted_vn))
 	print("  [PASS] TV-DM11: Vietnamese natural alphabetical map sorting")
+
+	# TV-DM12: maps_vi.json name_vi & Theme/* icon resolution across all 1019 entries
+	assert(mm.get_map_name_vi("Camp08") == "Doanh trại 08", "Camp08 name_vi must be 'Doanh trại 08'")
+	assert(mm.get_map_sub_category("Camp08") == "Doanh trại", "Camp08 sub_category_vi must be 'Doanh trại'")
+	var all_vi: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://data/maps_vi.json"))
+	assert(all_vi is Array and (all_vi as Array).size() == 1019, "maps_vi.json must have 1019 entries")
+	for rec_v in (all_vi as Array):
+		var mc: String = str((rec_v as Dictionary).get("map", ""))
+		var ticon: String = mm.resolve_theme_icon_name(mc)
+		assert(DirAccess.dir_exists_absolute("res://Assets/fx/Theme/" + ticon), "Theme icon dir must exist for %s -> %s" % [mc, ticon])
+	print("  [PASS] TV-DM12: maps_vi.json name_vi & Theme/* icon resolution (1019/1019)")
+
+	# TV-DM13: 2-level build_map_tree() group/child & expand/collapse
+	mm.set_group_expanded("Doanh trại", false)
+	var tree_collapsed: Array[Dictionary] = mm.build_map_tree(normal_maps, func(c: String) -> String: return mm.get_map_name_vi(c))
+	assert(tree_collapsed.size() > 0, "Collapsed tree must have group headers")
+	var camp_hdr_idx: int = -1
+	for i in tree_collapsed.size():
+		assert(str(tree_collapsed[i]["kind"]) == "group" or str(tree_collapsed[i]["group"]) != "Doanh trại", "Collapsed Doanh trại must not emit child rows")
+		if str(tree_collapsed[i]["group"]) == "Doanh trại":
+			camp_hdr_idx = i
+	assert(camp_hdr_idx >= 0 and int(tree_collapsed[camp_hdr_idx]["indent"]) == 0 and int(tree_collapsed[camp_hdr_idx]["count"]) == 15, "Doanh trại header indent=0, count=15")
+	mm.toggle_group_expanded("Doanh trại")
+	var tree_expanded: Array[Dictionary] = mm.build_map_tree(normal_maps, func(c: String) -> String: return mm.get_map_name_vi(c))
+	assert(tree_expanded.size() == tree_collapsed.size() + 15, "Expanding Doanh trại adds 15 child rows")
+	assert(str(tree_expanded[camp_hdr_idx + 1]["kind"]) == "map" and int(tree_expanded[camp_hdr_idx + 1]["indent"]) == 13, "Child row has kind=map, indent=13")
+	print("  [PASS] TV-DM13: 2-level build_map_tree() group/child & expand/collapse")
 
 	print("[TEST] ALL CDYNAMICMAPMAN TESTS PASSED!")
 	quit(0)

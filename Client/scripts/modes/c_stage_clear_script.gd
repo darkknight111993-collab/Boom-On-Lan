@@ -399,12 +399,30 @@ func parse_xml(xml_text: String, mon_level: int = 1, difficulty: int = 0) -> boo
 			"action_lists": ta["action_lists"],
 		})
 
-	# 3. Parse Season 2 <ScriptObjectTemplate monInfo="..." monAction="..."> blocks (0xc1e6bc)
+	# 3. Parse <ScriptObjectTemplates difficulty="..."> + <ScriptObjectTemplate monInfo="..." monAction="..."> (0x4A1A6A / 0xc1e6bc)
+	var re_tpls := RegEx.new()
+	re_tpls.compile("(?is)<ScriptObjectTemplates\\b([^>]*)>([\\s\\S]*?)</ScriptObjectTemplates>")
+	var tpls_matches := re_tpls.search_all(clean)
+	var tpl_scope: String = clean
+	if not tpls_matches.is_empty():
+		var diff_str := str(difficulty)
+		tpl_scope = tpls_matches[0].get_string(2)
+		for m_ts in tpls_matches:
+			var ts_attrs := _parse_attrs(m_ts.get_string(1))
+			var d_list := String(ts_attrs.get("difficulty", "")).split(",", false)
+			var matched_diff := false
+			for d_tok in d_list:
+				if d_tok.strip_edges() == diff_str:
+					matched_diff = true
+					break
+			if matched_diff:
+				tpl_scope = m_ts.get_string(2)
+				break
 	var re_tpl := RegEx.new()
 	re_tpl.compile("(?is)<ScriptObjectTemplate\\b([^>]*)>([\\s\\S]*?)</ScriptObjectTemplate>")
 	var re_ovr := RegEx.new()
 	re_ovr.compile("(?is)<OverrideInitInfo\\b([^>]*)/?>")
-	for m_tpl in re_tpl.search_all(clean):
+	for m_tpl in re_tpl.search_all(tpl_scope):
 		var tpl_attrs := _parse_attrs(m_tpl.get_string(1))
 		var mon_info := String(tpl_attrs.get("moninfo", ""))
 		var mon_action := String(tpl_attrs.get("monaction", ""))
@@ -431,11 +449,11 @@ static func _build_init_info(init_attrs: Dictionary) -> Dictionary:
 	var coll_info := parse_collision_attr(String(init_attrs.get("collisionattr", "")))
 	var npc_type := String(init_attrs.get("type", "BasicMon"))
 	var image_attr := String(init_attrs.get("image", ""))
-	var is_boss_flag := _parse_bool_attr(String(init_attrs.get("boss", "0")), false) or npc_type.to_lower().begins_with("boss") or int(life["max_hp"]) > 1
+	var is_boss_flag := _parse_bool_attr(String(init_attrs.get("boss", "0")), false) or npc_type.to_lower().begins_with("boss")
 	var spawn_pos := parse_pos_attr(String(init_attrs.get("pos", "7,6")))
 	var gbar_str := String(init_attrs.get("gagebarpos", "")).strip_edges()
-	var has_gbar_pos := not gbar_str.is_empty() and gbar_str.contains(",")
-	var gbar_pos := parse_pos_attr(gbar_str) if has_gbar_pos else Vector2i.ZERO
+	var gbar_pos := parse_pos_attr(gbar_str) if not gbar_str.is_empty() and gbar_str.contains(",") else Vector2i.ZERO
+	var has_gbar_pos := not gbar_str.is_empty() and gbar_str.contains(",") and gbar_pos != Vector2i.ZERO
 	return {
 		"type": npc_type,
 		"npc_type_id": get_npc_type_id(npc_type),

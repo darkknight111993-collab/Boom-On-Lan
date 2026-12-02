@@ -383,6 +383,49 @@ func _init() -> void:
 	mab_wire.free()
 	print("  [PASS] TV-T13: Barbed-wire Tile16_Passble/Line01..04 kick look-ahead, throw no-land & Spring jump-over verified (0x72C5BC / 0x58F9A6 / 0x59A458)")
 
+	# TV-GCE1 & TV-GCE2: Ground b[28] (Tile03_Ground/Tile07 chain explosion) vs b[24] (Cliff00) & b[32] (Rail00)
+	var pit_info: CTileInfoClass = CTileInfoClass.get_info("Tile03_Ground/Tile07")
+	assert(pit_info != null and pit_info.is_chain_explode_ground and not pit_info.is_special_ground and not pit_info.is_rail_or_race_ground, "TV-GCE1: Tile03_Ground/Tile07 must have b[28]=1 (is_chain_explode_ground)")
+	var cliff_info: CTileInfoClass = CTileInfoClass.get_info("Tile08_Ground/Cliff00")
+	assert(cliff_info != null and cliff_info.is_special_ground and not cliff_info.is_chain_explode_ground, "TV-GCE2: Tile08_Ground/Cliff00 must have b[24]=1 only (no chain)")
+	var rail_info: CTileInfoClass = CTileInfoClass.get_info("Tile08_Ground/Rail00")
+	assert(rail_info != null and rail_info.is_rail_or_race_ground and not rail_info.is_chain_explode_ground, "TV-GCE2: Tile08_Ground/Rail00 must have b[32]=1 (is_rail_or_race_ground)")
+	var rail_bomber := CGOBomberClass.new()
+	rail_bomber.setup(0, "RailTest", "C00", 2, 2, Color.RED, false)
+	rail_bomber.on_rail_or_race_ground = true
+	rail_bomber._update_visuals()
+	assert(rail_bomber.shadow.visible == false, "TV-GCE2: on_rail_or_race_ground (b[32]) hides bomber shadow (0x5A6574)")
+	rail_bomber.free()
+
+	var mab_gce := CMapActionBombClass.new()
+	var tile07_cells := [Vector2i(3, 3), Vector2i(11, 9)]
+	var non_chain_cells := [Vector2i(2, 2), Vector2i(10, 8)]
+	mab_gce.chain_ground_cells_callback = func(center: Vector2i) -> Array[Vector2i]:
+		var out: Array[Vector2i] = []
+		if tile07_cells.has(center):
+			for c in tile07_cells:
+				if c != center: out.append(c)
+		return out
+	var last_blast: Array[Vector2i] = []
+	mab_gce.bomb_exploded.connect(func(_c: Vector2i, cells: Array[Vector2i]) -> void:
+		last_blast.clear()
+		last_blast.append_array(cells))
+	var b_non := mab_gce.place_bomb(non_chain_cells[0].x, non_chain_cells[0].y, 1, 0)
+	b_non.explode()
+	assert(last_blast.has(non_chain_cells[0]) and not last_blast.has(non_chain_cells[1]), "TV-GCE2: Cliff/Rail (b[24]/b[32]) do NOT chain-explode")
+	var b_t07 := mab_gce.place_bomb(tile07_cells[0].x, tile07_cells[0].y, 1, 0)
+	b_t07.explode()
+	for expect_c in [Vector2i(11, 9), Vector2i(10, 9), Vector2i(12, 9), Vector2i(11, 8), Vector2i(11, 10)]:
+		assert(last_blast.has(expect_c), "TV-GCE1: Tile03_Ground/Tile07 (b[28]=1) chain-explodes linked cell + 1-cell cross: %s" % str(expect_c))
+	mab_gce.free()
+	var gm_gce := preload("res://scripts/ai/c_grid_man.gd").new()
+	gm_gce.set_chain_ground_cell(Vector2i(3, 3), true)
+	gm_gce.set_chain_ground_cell(Vector2i(11, 9), true)
+	gm_gce.add_bomb(Vector2i(3, 3), 1, 10, 100)
+	assert(not gm_gce.is_cell_safe(Vector2i(11, 9), 20) and not gm_gce.is_cell_safe(Vector2i(12, 9), 20), "TV-GCE1: CGridMan marks b[28] linked cell + 1-cell cross unsafe (0x72AFC1)")
+	assert(gm_gce.is_cell_safe(Vector2i(10, 8), 20), "TV-GCE2: CGridMan keeps unrelated cells safe")
+	print("  [PASS] TV-GCE1 & TV-GCE2: Tile03_Ground/Tile07 (b[28]) chain explosion vs Cliff/Rail (b[24]/b[32]) + CGridMan verified")
+
 	for n in [herb_tile, tent_tile, water_tile, box2, indest, exp_box, mov_box, g_tile, s_tile]:
 		n.free()
 	CTileInfoClass._by_name.clear()

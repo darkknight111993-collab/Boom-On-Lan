@@ -15,8 +15,8 @@
       "y": 10,
       "w": 452,
       "h": 14,
-      "text": "Chào mừng đến Cửa Hàng Boom On LAN! Chọn vật phẩm để mặc thử hoặc mua.",
-      "font_size": 10,
+      "text": "Chào mừng đến Siêu Thị Boom On LAN! Nhấn vào vật phẩm để mặc thử hoặc bấm Mua.",
+      "font_size": 12,
       "font_color": "#ffffff"
     },
     {
@@ -31,7 +31,7 @@
     {
       "kind": "button",
       "id": "tab_item",
-      "x": 90,
+      "x": 84,
       "y": 36,
       "src": "CShopStageNew::InitTabs 0x7F59A0 id=5001",
       "sprite": "Shop/S_TabItem",
@@ -40,7 +40,7 @@
     {
       "kind": "button",
       "id": "tab_set",
-      "x": 178,
+      "x": 118,
       "y": 36,
       "src": "CShopStageNew::InitTabs 0x7F59A0 id=5002",
       "sprite": "Shop/S_TabSet",
@@ -49,7 +49,7 @@
     {
       "kind": "button",
       "id": "tab_char",
-      "x": 266,
+      "x": 152,
       "y": 36,
       "src": "CShopStageNew::InitTabs 0x7F59A0 id=5003",
       "sprite": "Shop/S_TabChar",
@@ -58,7 +58,7 @@
     {
       "kind": "button",
       "id": "tab_slot",
-      "x": 354,
+      "x": 186,
       "y": 36,
       "src": "CShopStageNew::InitTabs 0x7F59A0 id=5004",
       "sprite": "Shop/S_TabSlot",
@@ -147,35 +147,13 @@
     },
     {
       "kind": "label",
-      "id": "LucciLabel",
-      "x": 626,
-      "y": 363,
-      "w": 130,
-      "h": 18,
-      "text": "50000",
-      "font_size": 12,
-      "font_color": "#ffe466"
-    },
-    {
-      "kind": "label",
-      "id": "CashLabel",
-      "x": 626,
-      "y": 399,
-      "w": 130,
-      "h": 18,
-      "text": "10000",
-      "font_size": 12,
-      "font_color": "#80e8ff"
-    },
-    {
-      "kind": "label",
       "id": "StatusLabel",
-      "x": 31,
-      "y": 532,
-      "w": 430,
-      "h": 20,
+      "x": 27,
+      "y": 564,
+      "w": 470,
+      "h": 18,
       "text": "",
-      "font_size": 11,
+      "font_size": 12,
       "font_color": "#ffffff"
     }
   ]

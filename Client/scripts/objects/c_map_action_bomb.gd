@@ -34,6 +34,8 @@ var bomb_passable_callback: Callable = Callable()
 var flame_passable_callback: Callable = Callable()
 # Pass-through-only rest guard (0x72C5BC / 0x58F9A6): func(cell: Vector2i, dir_idx: int) -> bool
 var bomb_can_rest_callback: Callable = Callable()
+# Ground chain-explosion callback (0x72F1AD -> sub_5BFDF7): func(center: Vector2i) -> Array[Vector2i]
+var chain_ground_cells_callback: Callable = Callable()
 
 func _ready() -> void:
 	z_index = 0
@@ -166,35 +168,51 @@ func _on_bomb_exploded(bomb: Node2D) -> void:
 		for step in range(1, power + 1):
 			var prev_cell: Vector2i = center + dir * (step - 1)
 			var cur: Vector2i = center + dir * step
-			if cur.x < 0 or cur.x >= COLS or cur.y < 0 or cur.y >= ROWS:
-				break # Out of map boundary
-			if flame_passable_callback.is_valid() and not flame_passable_callback.call(prev_cell, cur, dir_idx):
-				break # Blocked by directional CGOTilePassable (e.g. TentBlue side wall, sub_5C10E1)
+			if not _apply_flame_cell(prev_cell, cur, dir_idx, power, step, blast_cells):
+				break
 
-			# Check map collision if callback is provided
-			if tile_check_callback.is_valid():
-				var tile_type: int = tile_check_callback.call(cur)
-				if tile_type == 1:
-					# Static hard wall stops blast ray
-					break
-				elif tile_type == 2:
-					# Destructible box is hit, damaged, and stops blast ray
-					blast_cells.append(cur)
-					_spawn_explosion_segment(cur.x, cur.y, _flame_ray_group(dir_idx, power, step), step - 1)
-					if box_destroy_callback.is_valid():
-						box_destroy_callback.call(cur)
-					break
-
-			blast_cells.append(cur)
-			_spawn_explosion_segment(cur.x, cur.y, _flame_ray_group(dir_idx, power, step), step - 1)
-
-			# Chain reaction (sub_4E3E83): trigger other bombs in the blast ray
-			if _active_bombs.has(cur):
-				var chained_bomb: Node2D = _active_bombs[cur]
-				# Explode immediately
-				chained_bomb.explode()
+	# Linked ground chain-explosion (0x72F1AD @ 0x72f31f..0x72f449 -> sub_5BFDF7 b[24] != 0):
+	# explodes each other linked ground cell + 1-cell cross around it.
+	if chain_ground_cells_callback.is_valid():
+		var linked: Array = chain_ground_cells_callback.call(center)
+		for lc_v: Variant in linked:
+			var lc: Vector2i = lc_v
+			if lc == center or lc.x < 0 or lc.x >= COLS or lc.y < 0 or lc.y >= ROWS:
+				continue
+			_apply_flame_cell(lc, lc, -1, 1, 0, blast_cells)
+			for dir_idx in DIRS.size():
+				var adj: Vector2i = lc + DIRS[dir_idx]
+				_apply_flame_cell(lc, adj, dir_idx, 1, 1, blast_cells)
 
 	bomb_exploded.emit(center, blast_cells)
+
+func _apply_flame_cell(prev_cell: Vector2i, cur: Vector2i, dir_idx: int, range_len: int, step: int, blast_cells: Array[Vector2i]) -> bool:
+	if cur.x < 0 or cur.x >= COLS or cur.y < 0 or cur.y >= ROWS:
+		return false
+	if dir_idx >= 0 and flame_passable_callback.is_valid() and not flame_passable_callback.call(prev_cell, cur, dir_idx):
+		return false
+	if tile_check_callback.is_valid():
+		var tile_type: int = tile_check_callback.call(cur)
+		if tile_type == 1:
+			return false
+		elif tile_type == 2:
+			if not blast_cells.has(cur):
+				blast_cells.append(cur)
+			var g_box: int = clampi(range_len - 1, 0, 14) if dir_idx < 0 else _flame_ray_group(dir_idx, range_len, step)
+			_spawn_explosion_segment(cur.x, cur.y, g_box, maxi(0, step - 1))
+			if box_destroy_callback.is_valid():
+				box_destroy_callback.call(cur)
+			return false
+
+	if not blast_cells.has(cur):
+		blast_cells.append(cur)
+	var g_idx: int = clampi(range_len - 1, 0, 14) if dir_idx < 0 else _flame_ray_group(dir_idx, range_len, step)
+	_spawn_explosion_segment(cur.x, cur.y, g_idx, maxi(0, step - 1))
+
+	if _active_bombs.has(cur):
+		var chained_bomb: Node2D = _active_bombs[cur]
+		chained_bomb.explode()
+	return true
 
 func _flame_ray_group(dir_idx: int, power: int, step: int) -> int:
 	# Flame/Flame groups: 15..29 Left, 30..44 Up, 45..59 Right, 60..74 Down.

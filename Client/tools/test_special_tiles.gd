@@ -7,8 +7,8 @@ const CGOTileGroundClass = preload("res://scripts/objects/cgo_tile_ground.gd")
 const CGOTileStaticClass = preload("res://scripts/objects/cgo_tile_static.gd")
 const CGOTileSpecialClass = preload("res://scripts/objects/cgo_tile_special.gd")
 
-func _init() -> void:
-	print("[TEST] Running Special & Interactive Map Tiles tests (TV-ST1..TV-ST4)...")
+func _initialize() -> void:
+	print("[TEST] Running Special & Interactive Map Tiles tests (TV-ST1..TV-ST7)...")
 
 	# TV-ST1: CGOTileStatic 4-face spikes (Tile16_Static/PinPillar01..05 b[20..23], 0x72964B/0x7299A8)
 	var pp1: CTileInfoClass = CTileInfoClass.get_info("Tile16_Static/PinPillar01")
@@ -189,6 +189,63 @@ func _init() -> void:
 	lap_a.free()
 	lap_b.free()
 	print("  [PASS] TV-ST6: Lap broadcast, GBB zone & Entrance runtime hooks verified")
+
+	# TV-ST7: Multi-cell CGOTileStatic footprints (Patrit14 MastTileA 3x1, Cemetery05 Oldtree00 4x2)
+	var sess: Node = root.get_node("Session")
+	sess.selected_component_id = 0
+	sess.selected_map = "Patrit14"
+	var mv_scene: PackedScene = load("res://scenes/map_view.tscn")
+	var mv_p: Node = mv_scene.instantiate()
+	mv_p.embedded = true
+	mv_p.initial_map = "Patrit14"
+	root.add_child(mv_p)
+	await process_frame
+	await process_frame
+	# MastTileA at (6,6), width=3, height=1, no_spring=0 -> footprint (6,6), (7,6), (8,6)
+	assert(mv_p.get_tile_kind(7, 6) == 1 and mv_p.get_tile_kind(8, 6) == 1, "TV-ST7: Patrit14 MastTileA extra footprint cells return tile_kind == 1")
+	assert(mv_p.is_flame_blocked(7, 6) and mv_p.is_flame_blocked(8, 6), "TV-ST7: Patrit14 MastTileA extra footprint cells block flame")
+	mv_p.clear_floating_items()
+	mv_p.spawn_floating_item(Vector2i(7, 6), "Item/Item00")
+	assert(mv_p._game_item_man.get_grid_item(Vector2i(7, 6)) == null, "TV-ST7: Item spawn/drop blocked on MastTileA footprint (7,6)")
+	# Explosion ray from (7,7) upward (power 3) must NOT pass through (7,6) to (7,5)
+	for clr_c in [Vector2i(7, 5), Vector2i(7, 7)]:
+		mv_p._cell_objects.erase(clr_c)
+		mv_p._tiles.erase(clr_c)
+		mv_p.set_flame_blocked(clr_c.x, clr_c.y, false)
+	var captured_blast: Array[Vector2i] = []
+	mv_p._map_action_bomb.bomb_exploded.connect(func(_c: Vector2i, cells: Array[Vector2i]) -> void:
+		captured_blast = cells
+	, CONNECT_ONE_SHOT)
+	var b_ray: Node2D = mv_p._map_action_bomb.place_bomb(7, 7, 3, 0)
+	assert(b_ray != null, "TV-ST7: Bomb placed at (7,7)")
+	b_ray.call("explode")
+	assert(not (Vector2i(7, 6) in captured_blast) and not (Vector2i(7, 5) in captured_blast), "TV-ST7: Flame ray from (7,7) stopped by MastTileA footprint (7,6) and did not reach (7,5)")
+	# Spring from (7,7) facing Up (dir=1) jumps OVER MastTileA (7,6) to (7,5)
+	if mv_p._players.size() > 0:
+		var p0 = mv_p._players[0]
+		p0.alive = true
+		p0.in_bubble = false
+		p0.set_cell(7, 7)
+		p0.dir = 1 # Up
+		p0.item_box.add_item("Spring", 3, 26, 0, "Item/Spring")
+		var sp_dist: int = mv_p._try_use_spring_for(p0)
+		assert(sp_dist == 1 and p0.spring_target_cell == Vector2i(7, 5), "TV-ST7: Spring jumps over MastTileA (7,6) from (7,7) to (7,5)")
+	mv_p.queue_free()
+
+	sess.selected_map = "Cemetery05"
+	var mv_c: Node = mv_scene.instantiate()
+	mv_c.embedded = true
+	mv_c.initial_map = "Cemetery05"
+	root.add_child(mv_c)
+	await process_frame
+	await process_frame
+	# Oldtree00 at (6,6), width=4, height=2, no_spring=0 -> footprint (6..9, 5..6)
+	assert(mv_c.get_tile_kind(7, 6) == 1 and mv_c.get_tile_kind(8, 5) == 1, "TV-ST7: Cemetery05 Oldtree00 4x2 footprint returns tile_kind == 1")
+	assert(mv_c.is_flame_blocked(8, 5) and mv_c.is_flame_blocked(9, 6), "TV-ST7: Cemetery05 Oldtree00 4x2 footprint blocks flame")
+	mv_c.spawn_floating_item(Vector2i(8, 5), "Item/Item00")
+	assert(mv_c._game_item_man.get_grid_item(Vector2i(8, 5)) == null, "TV-ST7: Item spawn/drop blocked on Oldtree00 footprint (8,5)")
+	mv_c.queue_free()
+	print("  [PASS] TV-ST7: Multi-cell CGOTileStatic footprint (Patrit14 MastTileA & Cemetery05 Oldtree00) verified")
 
 	for n in [pp_tile, lucci_tile, react_tile, btn_tile, fish_tile, ent_tile, gbb_tile, lap_tile, deco]:
 		n.free()

@@ -32,12 +32,12 @@ func configure_stage_progression(p_stage_index: int, p_next_stage_code: String) 
 func has_next_stage() -> bool:
 	return not is_final_stage and not next_stage_code.is_empty()
 
-func load_script_xml(xml_text: String) -> bool:
+func load_script_xml(xml_text: String, mon_level: int = 1, difficulty: int = 0) -> bool:
 	active_monsters.clear()
 	total_killed = 0
 	is_stage_cleared = false
 	_next_instance_id = 1
-	return stage_script.parse_xml(xml_text)
+	return stage_script.parse_xml(xml_text, mon_level, difficulty)
 
 var grid_cols: int = 15
 var grid_rows: int = 13

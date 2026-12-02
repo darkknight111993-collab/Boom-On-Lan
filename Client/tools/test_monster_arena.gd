@@ -41,6 +41,9 @@ func _initialize() -> void:
 	_test_tv_mn16_skill_table_man()
 	_test_tv_mn17_monster_bomber_and_bomb_collision()
 	_test_tv_mn18_monster_sfx_and_ot_states()
+	_test_tv_mn19_boss_move_skills_gagebar_and_difficulty()
+	_test_tv_mn20_kicked_bomb_flame_and_icemon_freeze()
+	_test_tv_mn21_starfish_and_crocodile_kick()
 
 	if _failures > 0:
 		printerr("FAILED: %d assertion(s) failed." % _failures)
@@ -623,3 +626,190 @@ func _test_tv_mn18_monster_sfx_and_ot_states() -> void:
 	boss.play_hurrah()
 	_assert(boss.action == "hurrah" and boss._is_waiting and boss.current_list_name == "", "TV-MN18: play_hurrah() enters state 33 Hurrah and halts AI (0x75B984)")
 	boss.free()
+
+func _test_tv_mn19_boss_move_skills_gagebar_and_difficulty() -> void:
+	# 1. ScriptObjectTemplates difficulty filter (0x4A1A6A)
+	var sc := CStageClearScriptClass.new()
+	var diff_xml := """<StageClearScript>
+		<ScriptObjectTemplates difficulty="0">
+			<ScriptObjectTemplate monInfo="MapScriptTemplate/MonInfo_Kuo_01" monAction="MapScriptTemplate/MonAction_Kuo_01">
+				<OverrideInitInfo pos="1,1" fromStart="1"/>
+			</ScriptObjectTemplate>
+		</ScriptObjectTemplates>
+		<ScriptObjectTemplates difficulty="1,2">
+			<ScriptObjectTemplate monInfo="MapScriptTemplate/MonInfo_Sancho_01" monAction="MapScriptTemplate/MonAction_Sancho_01">
+				<OverrideInitInfo pos="9,9" fromStart="1"/>
+			</ScriptObjectTemplate>
+		</ScriptObjectTemplates>
+	</StageClearScript>"""
+	_assert(sc.parse_xml(diff_xml, 1, 2), "TV-MN19: parse_xml with difficulty=2 succeeds")
+	_assert(sc.objects.size() == 1 and String(sc.objects[0]["init_info"]["type"]) == "Mon2ndSancho",
+		"TV-MN19: difficulty=2 selects <ScriptObjectTemplates difficulty='1,2'> only (0x4A1A6A)")
+
+	# 2. Non-boss multi-HP monster is NOT marked is_boss (0x75EF83 vs 0x75FBEA) + gagebarPos=0,0 fallback
+	var small_info := sc.objects[0]["init_info"] as Dictionary
+	_assert(not bool(small_info["is_boss"]) and int(small_info["max_hp"]) == 15,
+		"TV-MN19: Mon2ndSancho max_hp=15, boss=false -> is_boss == false")
+	_assert(not bool(small_info["has_gagebar_pos"]),
+		"TV-MN19: gagebarpos='0,0' sets has_gagebar_pos == false")
+
+	# 3. SetState 30ms/tick speed, move absolute2, playAnim PlayOnly, roll (no bomb), FallingRock & NuclearBomb
+	var boss := CGOBossMonClass.new()
+	var atk_events: Array = []
+	boss.attack_requested.connect(func(_m: CGOBossMonClass, info: Dictionary) -> void:
+		atk_events.append(info)
+	)
+	boss.setup_from_script({
+		"init_info": {
+			"type": "BossGolem", "sprite_prefix": "BM03", "pos": Vector2i(2, 2),
+			"is_boss": true, "max_hp": 20, "show_gagebar": true,
+		},
+		"triggers": {"default": "1"},
+		"action_lists": {
+			"1": {
+				"name": "1", "next": "",
+				"actions": [
+					{"name": "setstate", "speed": "3"},
+					{"name": "playanim", "func": "PlayOnly", "anitype": "BeforeAttack"},
+					{"name": "move", "func": "absolute2", "pos": "5,2", "timeout": "3000"},
+				]
+			},
+			"2": {
+				"name": "2", "next": "",
+				"actions": [
+					{"name": "attack", "func": "roll", "speed": "7", "destType": "relative", "dest": "4"},
+				]
+			}
+		}
+	}, 1, 15, 13)
+	_assert(is_equal_approx(boss.move_speed, 100.0), "TV-MN19: SetState speed=3 -> 100.0 px/s (30ms tick)")
+	_assert(not boss._is_waiting and boss._scripted_move_target == Vector2i(5, 2),
+		"TV-MN19: PlayOnly does not block & move absolute2 sets target (5,2) (0x77234D/0x772D7B)")
+	boss.step_script_ai(0.03, func(_x: int, _y: int) -> bool: return false)
+	_assert(boss.dir == 3, "TV-MN19: move absolute2 steers right toward (5,2)")
+
+	boss.start_action_list("2")
+	_assert(atk_events.is_empty() and boss.move_speed > 200.0 and boss._scripted_move_steps == 4,
+		"TV-MN19: attack func=roll boosts speed, sets 4 steps, without dropping a bomb")
+
+	var mc := CMonsterComponentClass.new(CComponentClass.MODE_STAGE_CLEAR)
+	_assert(mc.load_script_xml(diff_xml, 1, 2) and mc.stage_script.objects.size() == 1 and String(mc.stage_script.objects[0]["init_info"]["type"]) == "Mon2ndSancho",
+		"TV-MN19: CMonsterComponent.load_script_xml forwards mon_level & difficulty")
+
+	var rock_cells := boss.compute_attack_cells({"func": "fallingrock", "forwarddistance": 4, "cell": Vector2i(2, 2), "dir": 3})
+	_assert(rock_cells.size() == 1 and rock_cells[0] == Vector2i(6, 2),
+		"TV-MN19: FallingRock forwarddistance=4 targets (6,2) ahead of boss")
+	var nuke_cells := boss.compute_attack_cells({"func": "nuclearbomb", "dest": "random", "cell": Vector2i(2, 2)})
+	_assert(nuke_cells.size() == 1 and nuke_cells[0].x >= 0 and nuke_cells[0].x < 15,
+		"TV-MN19: NuclearBomb dest=random returns valid grid cell")
+	boss.free()
+
+func _test_tv_mn20_kicked_bomb_flame_and_icemon_freeze() -> void:
+	# 1. Edge-straddling small monster that intersects bomb at adjacent cell is also hit by flame
+	var sm := CGOBossMonClass.new()
+	sm.setup_from_script({
+		"init_info": {"type": "BasicMon", "sprite_prefix": "SM01", "pos": Vector2i(5, 5), "max_hp": 1},
+		"triggers": {}, "action_lists": {},
+	}, 1, 15, 13)
+	sm.position.x += 12.0 # straddling (5,5) and (6,5) while cell is still (5,5)
+	_assert(sm.intersects_bomb_cell(Vector2i(6, 5), 0), "TV-MN20: straddling small monster intersects bomb at (6,5)")
+	_assert(sm.hit_by_flame(Vector2i(6, 5)) and not sm.alive, "TV-MN20: flame at (6,5) kills straddling 1-HP monster")
+	sm.free()
+
+	# 2. IceMon (typeId=6) freezes on hit (selfdamaged), then thaws (selfreleased) -> speed=5, anger=true, def=100%
+	var ice := CGOBossMonClass.new()
+	ice.setup_from_script({
+		"init_info": {"type": "IceMon", "npc_type_id": 6, "sprite_prefix": "SM02", "pos": Vector2i(4, 4), "max_hp": 3},
+		"triggers": {"default": "0", "selfdamaged": "107", "selfreleased": "111"},
+		"action_lists": {
+			"0": {"name": "0", "next": "0", "actions": [{"name": "setstate", "speed": "3"}]},
+			"107": {"name": "107", "next": "-1", "actions": [{"name": "wait", "time": "1000"}]},
+			"111": {"name": "111", "next": "0", "actions": [
+				{"name": "setstate", "speed": "5"},
+				{"name": "setstate", "anger": "true"},
+				{"name": "setstate", "additionaldefensepercent": "100"},
+			]},
+		},
+	}, 2, 15, 13)
+	_assert(ice.hit_by_flame(Vector2i(4, 4)), "TV-MN20: IceMon takes 1st flame hit")
+	_assert(ice.script_state == 19 and ice.action == "lockin" and ice._freeze_timer > 0.0,
+		"TV-MN20: IceMon freezes (state=19, lockin) on flame hit")
+	ice.step_script_ai(4.1, func(_x: int, _y: int) -> bool: return false)
+	_assert(ice.script_state == 0 and ice.is_angry and ice.move_speed > 150.0 and ice.additional_defense_percent == 100,
+		"TV-MN20: IceMon thaws -> selfreleased -> speed=5, anger=true, additionalDefensePercent=100")
+	_assert(not ice.hit_by_flame(Vector2i(4, 4)),
+		"TV-MN20: IceMon with additionalDefensePercent=100 ignores flame")
+	ice.free()
+
+
+func _test_tv_mn21_starfish_and_crocodile_kick() -> void:
+	# 1. CGONpcStarFishMon (typeId=20): flame -> LockIn (11), kick right (dir=3) -> Kick (14+3=17) + shell_kicked, ram Boss -> -3 HP & Die (18)
+	var sf := CGOBossMonClass.new()
+	sf.setup_from_script({
+		"init_info": {"type": "StarFishMon", "npc_type_id": 20, "sprite_prefix": "SM16", "pos": Vector2i(2, 3), "max_hp": 1},
+		"triggers": {}, "action_lists": {},
+	}, 2, 15, 13)
+	var kicked_events := []
+	sf.shell_kicked.connect(func(_mon, pos: Vector2) -> void: kicked_events.append(pos))
+
+	sf.hit_by_flame(Vector2i(2, 3))
+	_assert(sf.alive and sf.script_state == 11,
+		"TV-MN21: StarFishMon enters LockIn state 11 on flame instead of dying (got %d)" % sf.script_state)
+
+	sf.kick_shell(3)
+	_assert(sf.script_state == 17 and sf._shell_slide_dir == 3,
+		"TV-MN21: StarFishMon enters Kick state 17 when kicked right (got %d)" % sf.script_state)
+	_assert(kicked_events.size() == 1,
+		"TV-MN21: StarFishMon emits shell_kicked on kick")
+
+	var boss := CGOBossMonClass.new()
+	boss.setup_from_script({
+		"init_info": {"type": "MonBoss", "npc_type_id": 100, "sprite_prefix": "SM01", "pos": Vector2i(4, 3), "max_hp": 10, "is_boss": true},
+		"triggers": {}, "action_lists": {},
+	}, 2, 15, 13)
+	var targets: Array = [{
+		"node": boss,
+		"cell": Vector2i(4, 3),
+		"pixel_pos": boss.position,
+		"alive": true,
+	}]
+	for _i in range(25):
+		sf.step_script_ai(0.05, func(_x: int, _y: int) -> bool: return false, [], targets)
+		if not sf.alive:
+			break
+	_assert(boss.hp == 7,
+		"TV-MN21: sliding StarFishMon deals 3 HP ram damage to Boss (got %d)" % boss.hp)
+	_assert(not sf.alive and sf.script_state == 18,
+		"TV-MN21: StarFishMon enters Die state 18 after ramming Boss (got %d)" % sf.script_state)
+	boss.free()
+	sf.free()
+
+	# 2. CGONpcPebbleSnow1 / MonCrocodile (typeId=51): 4 hits step 11->12->13->14, kick up (dir=1) -> 16, wall -> Die (19)
+	var croc := CGOBossMonClass.new()
+	croc.setup_from_script({
+		"init_info": {"type": "MonCrocodile", "npc_type_id": 51, "sprite_prefix": "SM20", "pos": Vector2i(3, 3), "max_hp": 1},
+		"triggers": {}, "action_lists": {},
+	}, 2, 15, 13)
+	croc.hit_by_flame(Vector2i(3, 3))
+	_assert(croc.alive and croc.script_state == 11,
+		"TV-MN21: MonCrocodile hit 1 -> state 11 (got %d)" % croc.script_state)
+	croc.step_script_ai(0.2, func(_x: int, _y: int) -> bool: return false)
+	croc.hit_by_flame(Vector2i(3, 3))
+	_assert(croc.script_state == 12, "TV-MN21: MonCrocodile hit 2 -> state 12 (got %d)" % croc.script_state)
+	croc.step_script_ai(0.2, func(_x: int, _y: int) -> bool: return false)
+	croc.hit_by_flame(Vector2i(3, 3))
+	_assert(croc.script_state == 13, "TV-MN21: MonCrocodile hit 3 -> state 13 (got %d)" % croc.script_state)
+	croc.step_script_ai(0.2, func(_x: int, _y: int) -> bool: return false)
+	croc.hit_by_flame(Vector2i(3, 3))
+	_assert(croc.script_state == 14, "TV-MN21: MonCrocodile hit 4 -> state 14 (got %d)" % croc.script_state)
+
+	croc.kick_shell(1)
+	_assert(croc.script_state == 16 and croc._shell_slide_dir == 1,
+		"TV-MN21: MonCrocodile kicked up -> Spin state 16 (got %d)" % croc.script_state)
+	for _i in range(25):
+		croc.step_script_ai(0.05, func(x: int, y: int) -> bool: return x == 3 and y == 1, [], [])
+		if not croc.alive:
+			break
+	_assert(not croc.alive and croc.script_state == 19,
+		"TV-MN21: MonCrocodile enters Die state 19 on wall impact (got %d)" % croc.script_state)
+	croc.free()

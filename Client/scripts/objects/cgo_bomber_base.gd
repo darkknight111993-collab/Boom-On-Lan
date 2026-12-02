@@ -150,25 +150,46 @@ static func extract_action_from_sprite(sprite_name: String) -> String:
 	return s
 
 func apply_avatar_cosmetics(equipped_items: Dictionary) -> void:
-	# Hydrates 13-slot AvatarDeco + CharDeco + IDDeco (CA.exe CGOAvatar sub_58EC45 / sub_58EE0D)
+	# Hydrates 13-slot AvatarDeco + 9-slot CharDeco + single-slot cosmetics (0x8B5D09, 0x58EC45, 0x58EE0D)
 	equipped_hat = str(equipped_items.get("hat", ""))
 	equipped_cloth = str(equipped_items.get("cloth", ""))
 	equipped_face = str(equipped_items.get("face", ""))
 	equipped_char_deco = str(equipped_items.get("char_deco", ""))
 	equipped_id_deco = str(equipped_items.get("id_deco", ""))
 	cosmetics.clear_all()
-	if equipped_hat != "":
-		cosmetics.equip_slot(1, equipped_hat)
-	if equipped_cloth != "":
-		cosmetics.equip_slot(2, equipped_cloth)
-	if equipped_face != "":
-		cosmetics.equip_slot(3, equipped_face)
-	var extra_slots: Variant = equipped_items.get("slots", null)
+	for slot_key: String in ["hat", "face", "upper", "pants", "back", "shoes", "set_21", "cloth", "full_set"]:
+		var val: String = str(equipped_items.get(slot_key, ""))
+		if val != "":
+			var av_slot: int = CGOBomberCosmeticsClass.slot_key_to_avatar_slot(slot_key, val)
+			if av_slot >= 0:
+				cosmetics.equip_slot(av_slot, val)
+	var extra_slots: Variant = equipped_items.get("slots", equipped_items.get("avatar_slots", null))
 	if extra_slots is Dictionary:
 		for k: Variant in (extra_slots as Dictionary).keys():
-			cosmetics.equip_slot(int(k), str((extra_slots as Dictionary)[k]))
-	cosmetics.char_deco = equipped_char_deco
+			var val_s: String = str((extra_slots as Dictionary)[k])
+			if val_s != "":
+				cosmetics.equip_slot(int(k), val_s)
+	elif extra_slots is Array:
+		var arr: Array = extra_slots as Array
+		for i in range(mini(arr.size(), CGOBomberCosmeticsClass.MAX_SLOTS)):
+			var val_a: String = str(arr[i])
+			if val_a != "":
+				cosmetics.equip_slot(i, val_a)
+	var cd_slots: Variant = equipped_items.get("char_deco_slots", null)
+	if cd_slots is Array:
+		var cd_arr: Array = cd_slots as Array
+		for i in range(mini(cd_arr.size(), CGOBomberCosmeticsClass.CHAR_DECO_SLOTS)):
+			var cd_val: String = str(cd_arr[i])
+			if cd_val != "":
+				cosmetics.equip_char_deco_slot(i, cd_val)
+	if equipped_char_deco != "":
+		var cd_slot: int = CGOBomberCosmeticsClass.parse_char_deco_slot(equipped_char_deco)
+		cosmetics.equip_char_deco_slot(cd_slot, equipped_char_deco)
 	cosmetics.id_deco = equipped_id_deco
+	cosmetics.flag = str(equipped_items.get("flag", ""))
+	cosmetics.bomb_deco = str(equipped_items.get("bomb_skin", ""))
+	cosmetics.kill_effect = str(equipped_items.get("kill_effect", ""))
+	cosmetics.pet = str(equipped_items.get("pet", ""))
 
 func load_bomber_states(char_id_or_code: Variant, variant: String = "A") -> void:
 	ot_states = get_char_states(char_id_or_code, variant)

@@ -252,9 +252,10 @@ func _update_room_slots() -> void:
 				s0_sh.texture = sh_f.texture
 				s0_sh.position = anchor0 - sh_f.offset
 		if s0_st and s0_ad:
-			var cf := SpriteDB.get_character_frame(prefix, "Blink", _room_blink_frame)
+			var tcol0 := Session.get_team_color(Session.team_color_idx)
+			var cf := SpriteDB.get_character_frame(prefix, "Blink", _room_blink_frame, false, false, tcol0)
 			if cf.is_empty():
-				cf = SpriteDB.get_character_frame(prefix, "WalkDown", 0)
+				cf = SpriteDB.get_character_frame(prefix, "WalkDown", 0, false, false, tcol0)
 			if not cf.is_empty():
 				s0_ad.texture = cf.adjust_texture
 				s0_ad.position = anchor0 - cf.offset
@@ -299,9 +300,10 @@ func _update_room_slots() -> void:
 				s1_sh.texture = sh_f.texture
 				s1_sh.position = anchor1 - sh_f.offset
 		if s1_st and s1_ad:
-			var cf1 := SpriteDB.get_character_frame(p2_prefix, "Blink", _room_blink_frame)
+			var tcol1 := Session.get_team_color(p2_team)
+			var cf1 := SpriteDB.get_character_frame(p2_prefix, "Blink", _room_blink_frame, false, false, tcol1)
 			if cf1.is_empty():
-				cf1 = SpriteDB.get_character_frame(p2_prefix, "WalkDown", 0)
+				cf1 = SpriteDB.get_character_frame(p2_prefix, "WalkDown", 0, false, false, tcol1)
 			if not cf1.is_empty():
 				s1_ad.texture = cf1.adjust_texture
 				s1_ad.position = anchor1 - cf1.offset
@@ -356,9 +358,9 @@ func _update_room_slots() -> void:
 			if slot_st and slot_ad:
 				slot_st.visible = true
 				slot_ad.visible = true
-				var cfi := SpriteDB.get_character_frame(ch_pref, "Blink", _room_blink_frame)
+				var cfi := SpriteDB.get_character_frame(ch_pref, "Blink", _room_blink_frame, false, false, col_i)
 				if cfi.is_empty():
-					cfi = SpriteDB.get_character_frame(ch_pref, "WalkDown", 0)
+					cfi = SpriteDB.get_character_frame(ch_pref, "WalkDown", 0, false, false, col_i)
 				if not cfi.is_empty():
 					slot_ad.texture = cfi.adjust_texture
 					slot_ad.position = anc - cfi.offset

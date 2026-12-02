@@ -184,6 +184,23 @@ func start_throw(target_col: int, target_row: int, dir_v: Vector2i = Vector2i.ZE
 	else:
 		throw_duration = 0.45 if throw_total_steps <= 3 else 0.45 + (throw_total_steps - 3) * 0.04
 
+func start_sprinkler_throw(src_x: int, src_y: int, target_col: int, target_row: int) -> void:
+	# From 0x6E9AF9 -> CGOBomb::Throw (0x590450, a5=1 -> state=2): launch from dispenser (src_x, src_y) to target cell
+	position = map_origin + Vector2(float(src_x), float(src_y))
+	start_throw(target_col, target_row, Vector2i.ZERO, 0.45)
+
+static func get_sprinkler_arc_z(phase: int, tick_in_phase: int) -> int:
+	# From 0x590A6C: phase 1..4 Z-height lookup tables (0xE2E5F0..0xE2E6E8)
+	var tbl: Array = []
+	match phase:
+		1: tbl = KICK_PHASE0_Y.slice(5) if tick_in_phase < 10 else [] # 0xE2E5F0: [-33..-18] (10 ticks)
+		2: tbl = KICK_PHASE1_Y # 0xE2E648 (12 ticks)
+		3: tbl = KICK_PHASE2_Y # 0xE2E6A8 (12 ticks)
+		4: tbl = KICK_PHASE3_Y # 0xE2E6E8 (4 ticks)
+	if tick_in_phase >= 0 and tick_in_phase < tbl.size():
+		return int(tbl[tick_in_phase])
+	return 0
+
 func _update_thrown(delta: float) -> void:
 	countdown -= delta
 	if countdown <= 0.0:

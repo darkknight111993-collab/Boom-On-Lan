@@ -171,7 +171,8 @@ var power_max: int = 7
 var m_fAbNotEatItem: bool = false
 var m_fAbPassBox: bool = false
 var m_fAbTank: bool = false
-var on_special_ground: bool = false # Rail ground flag for RailCar speed_alt (sub_597EC6)
+var on_special_ground: bool = false # Rail/Race ground flag for GetSpeed (sub_597EC6 / sub_5BFDFE)
+var on_rail_or_race_ground: bool = false # b[32] != 0 (sub_5BFDFE: hides shadow @ 0x5A6574 / 0x5A72F8)
 var bond_ticks: int = 0 # Glue slow debuff (sub_597233: 12s = 400 ticks @ 30ms)
 var _placed_trap_cell: Vector2i = Vector2i(-1, -1) # Self-immunity cell until bomber leaves (0x59AA2B / 0x59C2B2 / 0x5A6244)
 var slide_ticks: int = 0
@@ -254,6 +255,8 @@ var sp_indicator: Sprite2D
 var sp_indicator_static: Sprite2D # StartIndicator1P/2P_LayerStatic (0x597F30 this[657])
 var sp_id_deco: Sprite2D
 var name_lbl: Label
+var ui_preview_mode: bool = false
+var cosmetic_anim_ticks: int = 0
 
 func set_local_player(local_idx: int, is_2p_mode: bool) -> void:
 	# Port of sub_597F30 (CGOBomber::SetLocalPlayer)
@@ -481,11 +484,6 @@ func _init() -> void:
 	sp_mount.visible = false
 	add_child(sp_mount)
 
-	sp_char_deco = Sprite2D.new()
-	sp_char_deco.centered = false
-	sp_char_deco.visible = false
-	add_child(sp_char_deco)
-
 	sp_adjust = Sprite2D.new()
 	sp_adjust.centered = false
 	sp_adjust.modulate = team_color
@@ -498,22 +496,31 @@ func _init() -> void:
 	_deco_layer = Node2D.new()
 	add_child(_deco_layer)
 
+	sp_char_deco = Sprite2D.new()
+	sp_char_deco.centered = false
+	sp_char_deco.visible = false
+	sp_char_deco.z_index = 1
+	add_child(sp_char_deco)
+
 	sp_bubble = Sprite2D.new()
 	sp_bubble.centered = false
 	sp_bubble.visible = false
+	sp_static.scale = Vector2.ONE
+	sp_adjust.scale = Vector2.ONE
+	sp_bubble.z_index = 1
 	add_child(sp_bubble)
 
 	sp_shield_ring = Sprite2D.new()
 	sp_shield_ring.centered = false
 	sp_shield_ring.visible = false
-	sp_shield_ring.z_index = 2
+	sp_shield_ring.z_index = 3
 	sp_shield_ring.modulate = Color(1.0, 1.0, 1.0, 191.0 / 255.0) # Exact CA.exe alpha 191 @ 0x5a79b7
 	add_child(sp_shield_ring)
 
 	sp_ginseng_fx = Sprite2D.new()
 	sp_ginseng_fx.centered = false
 	sp_ginseng_fx.visible = false
-	sp_ginseng_fx.z_index = 1
+	sp_ginseng_fx.z_index = 2
 	add_child(sp_ginseng_fx)
 
 	sp_indicator = Sprite2D.new()
@@ -1890,6 +1897,8 @@ func _on_tick() -> void:
 				bubble_state = ""
 				if is_instance_valid(sp_bubble):
 					sp_bubble.visible = false
+				sp_static.scale = Vector2.ONE
+				sp_adjust.scale = Vector2.ONE
 			_update_visuals()
 		elif bubble_state == "kill":
 			bubble_anim_ticks += 1
@@ -1897,6 +1906,8 @@ func _on_tick() -> void:
 				bubble_state = ""
 				if is_instance_valid(sp_bubble):
 					sp_bubble.visible = false
+				sp_static.scale = Vector2.ONE
+				sp_adjust.scale = Vector2.ONE
 			_update_visuals()
 		elif action == "ghost_in":
 			if state_finished:
@@ -2042,14 +2053,29 @@ static func _get_mount_sprite_path(mount_id: String, d: int, shooting := false, 
 		return "Ship/" + clean_id + dirs_capital[d]
 
 func _update_visuals() -> void:
-	var local_x: float = position.x - map_origin.x
-	var local_y: float = position.y - map_origin.y
-	var mounted_up: bool = go_ship != null and go_ship.is_valid() and dir == 1 # 0x7330C3 @ 0x733161
-	if can_pass_box() or mounted_up or spring_ticks > 0 or ship_dismount_ticks > 20:
-		# CA.exe CPlayMap::Render List 3 (0x72cf1f..0x72cf9f): flying mounts, mounted-up & leaping bombers above all rows
-		z_index = calc_airborne_z(local_x, local_y)
+	if ui_preview_mode:
+		z_index = 0
+		if is_instance_valid(shadow):
+			shadow.z_as_relative = true
+			shadow.z_index = -1
+		if is_instance_valid(sp_id_deco):
+			sp_id_deco.z_as_relative = true
+			sp_id_deco.z_index = 7
 	else:
-		z_index = calc_dynamic_z(local_y, Z_SUB_BUCKET1)
+		var local_x: float = position.x - map_origin.x
+		var local_y: float = position.y - map_origin.y
+		var mounted_up: bool = go_ship != null and go_ship.is_valid() and dir == 1 # 0x7330C3 @ 0x733161
+		if can_pass_box() or mounted_up or spring_ticks > 0 or ship_dismount_ticks > 20:
+			# CA.exe CPlayMap::Render List 3 (0x72cf1f..0x72cf9f): flying mounts, mounted-up & leaping bombers above all rows
+			z_index = calc_airborne_z(local_x, local_y)
+		else:
+			z_index = calc_dynamic_z(local_y, Z_SUB_BUCKET1)
+		if is_instance_valid(shadow):
+			shadow.z_as_relative = false
+			shadow.z_index = Z_SHADOW
+		if is_instance_valid(sp_id_deco):
+			sp_id_deco.z_as_relative = false
+			sp_id_deco.z_index = Z_HUD_BASE + 12
 	if not is_bomber_visible():
 		# From sub_5A700B @ 0x5a70f3 (vtable[117] sub_59F107): skip rendering when hidden
 		if is_instance_valid(shadow): shadow.visible = false
@@ -2072,26 +2098,53 @@ func _update_visuals() -> void:
 	# Draw shadow
 	var sh_data: Dictionary = sdb.get_frame("Shadow/Shadow", 0)
 	if not sh_data.is_empty():
-		shadow.visible = not in_bubble and alive
+		shadow.visible = not in_bubble and alive and not on_rail_or_race_ground
 		shadow.texture = sh_data.texture
 		shadow.position = -sh_data.offset
 
-	# Bubble trapped visual
+	# Bubble trapped visual (CA.exe CGOBomber::RenderLockedIn 0x596F58 & bubble alpha 0x574463)
 	if in_bubble or action == "faint" or bubble_state == "live" or bubble_state == "kill":
 		sp_static.visible = true
 		sp_adjust.visible = true
 		sp_mount.visible = false
 		sp_bubble.visible = true
+		if in_bubble and action != "die":
+			sp_static.scale = Vector2(0.85, 0.85)
+			sp_adjust.scale = Vector2(0.85, 0.85)
+		else:
+			sp_static.scale = Vector2.ONE
+			sp_adjust.scale = Vector2.ONE
+
+		var v8: int = (bubble_elapsed_ticks % 60) / 5
+		var bob_y: float = float(v8 - 3 if v8 <= 5 else 9 - v8) if (in_bubble and action != "die") else 0.0
+		var v9: int = (bubble_elapsed_ticks % 30) / 5
+		var bob_x: float = float(v9 - 1 if v9 <= 2 else 4 - v9) if (in_bubble and action != "die") else 0.0
 
 		if action != "die":
-			var fcf: Dictionary = sdb.get_character_frame(char_prefix, "Die", 0)
-			if fcf.is_empty():
-				fcf = sdb.get_character_frame(char_prefix, "Faint", 0)
+			var locked_frame_idx: int = (bubble_elapsed_ticks % 8) / 4
+			var locked_action: String = ""
+			if STATE_LOCKED_IN < ot_states.size():
+				locked_action = extract_action_from_sprite(str(ot_states[STATE_LOCKED_IN].get("sprite", "")))
+			var fcf: Dictionary = {}
+			var bubble_tint: Color = Color(-1.0, -1.0, -1.0, -1.0) if is_static_only_character(char_prefix) else team_color
+			for cand_action: String in [locked_action, "LockedIn", "Faint", "Die"]:
+				if cand_action == "":
+					continue
+				fcf = sdb.get_character_frame(char_prefix, cand_action, locked_frame_idx, false, false, bubble_tint)
+				if fcf.is_empty() and locked_frame_idx > 0:
+					fcf = sdb.get_character_frame(char_prefix, cand_action, 0, false, false, bubble_tint)
+				if not fcf.is_empty():
+					break
 			if not fcf.is_empty():
 				sp_static.texture = fcf.static_texture
-				sp_static.position = -fcf.offset
 				sp_adjust.texture = fcf.adjust_texture
-				sp_adjust.position = -fcf.offset
+				var ref_tex: Texture2D = fcf.static_texture if fcf.static_texture != null else fcf.adjust_texture
+				var fw: float = float(ref_tex.get_width()) if ref_tex != null else 0.0
+				var fh: float = float(ref_tex.get_height()) if ref_tex != null else 0.0
+				# Exact CA.exe 0x597083..0x5970d7: centered at tile x+20, bottom lifted -5..-6 px
+				var locked_pos := Vector2(20.0 + bob_x - 0.85 * (fw * 0.5), bob_y - 0.85 * fh - 6.0)
+				sp_static.position = locked_pos
+				sp_adjust.position = locked_pos
 			else:
 				sp_static.texture = null
 				sp_adjust.texture = null
@@ -2099,10 +2152,10 @@ func _update_visuals() -> void:
 		var b_frame: int = 6
 		if bubble_state == "live":
 			b_frame = 6 + mini(bubble_anim_ticks / 4, 2)
-			sp_bubble.modulate = Color(1.0, 1.0, 1.0)
+			sp_bubble.modulate = Color(1.0, 1.0, 1.0, 196.0 / 256.0)
 		elif bubble_state == "kill":
 			b_frame = 3 + mini(bubble_anim_ticks / 4, 2)
-			sp_bubble.modulate = Color(1.0, 1.0, 1.0)
+			sp_bubble.modulate = Color(1.0, 1.0, 1.0, 196.0 / 256.0)
 		else: # "lock"
 			if bubble_elapsed_ticks < 4:
 				b_frame = 0
@@ -2113,16 +2166,15 @@ func _update_visuals() -> void:
 			else:
 				b_frame = 6
 
+			var b_alpha_256: float = 128.0
 			if bubble_elapsed_ticks > 150:
-				var dark: float = 1.0 - 0.45 * float(bubble_elapsed_ticks - 150) / 50.0
-				sp_bubble.modulate = Color(dark, dark, dark)
-			else:
-				sp_bubble.modulate = Color(1.0, 1.0, 1.0)
+				b_alpha_256 = minf(110.0 * float(bubble_elapsed_ticks - 150) / 50.0 + 128.0, 256.0)
+			sp_bubble.modulate = Color(1.0, 1.0, 1.0, b_alpha_256 / 256.0)
 
 		var bf: Dictionary = sdb.get_frame("Bomb/Bubble00", b_frame)
 		if not bf.is_empty():
 			sp_bubble.texture = bf.texture
-			sp_bubble.position = -bf.offset
+			sp_bubble.position = -bf.offset + Vector2(0.0, bob_y - 5.0)
 
 		name_lbl.position = Vector2(0, -42)
 		_hide_cosmetics(true)
@@ -2131,6 +2183,8 @@ func _update_visuals() -> void:
 			return
 
 	sp_bubble.visible = false
+	sp_static.scale = Vector2.ONE
+	sp_adjust.scale = Vector2.ONE
 
 	# Mount / Riding visual
 	if mount != null:
@@ -2166,7 +2220,8 @@ func _update_visuals() -> void:
 		var arc_dy: float = float(get_ship_jump_arc_dy(ship_ride_count)) if ship_ride_count > 0 else 0.0
 		var r_hide_body: bool = cosmetics != null and cosmetics.slots.size() >= 13 and (not cosmetics.slots[4].is_empty() or not cosmetics.slots[11].is_empty() or not cosmetics.slots[12].is_empty())
 		var r_hide_hat: bool = cosmetics != null and cosmetics.slots.size() >= 13 and (not cosmetics.slots[1].is_empty() or not cosmetics.slots[2].is_empty() or not cosmetics.slots[3].is_empty() or not cosmetics.slots[10].is_empty() or not cosmetics.slots[12].is_empty())
-		var rcf: Dictionary = sdb.get_character_frame(char_prefix, r_act, rf_idx, r_hide_body, r_hide_hat)
+		var r_tint: Color = Color(-1.0, -1.0, -1.0, -1.0) if is_static_only_character(char_prefix) else team_color
+		var rcf: Dictionary = sdb.get_character_frame(char_prefix, r_act, rf_idx, r_hide_body, r_hide_hat, r_tint)
 		if not rcf.is_empty():
 			sp_static.texture = rcf.static_texture
 			sp_static.position = -rcf.offset + Vector2(0.0, arc_dy)
@@ -2231,8 +2286,9 @@ func _update_visuals() -> void:
 	else:
 		var hide_body: bool = cosmetics != null and cosmetics.slots.size() >= 13 and (not cosmetics.slots[4].is_empty() or not cosmetics.slots[11].is_empty() or not cosmetics.slots[12].is_empty())
 		var hide_hat: bool = cosmetics != null and cosmetics.slots.size() >= 13 and (not cosmetics.slots[1].is_empty() or not cosmetics.slots[2].is_empty() or not cosmetics.slots[3].is_empty() or not cosmetics.slots[10].is_empty() or not cosmetics.slots[12].is_empty())
-		var cf: Dictionary = sdb.get_character_frame(char_prefix, act_name, f_idx, hide_body, hide_hat)
 		var static_only := is_static_only_character(char_prefix)
+		var char_tint: Color = Color(-1.0, -1.0, -1.0, -1.0) if static_only else team_color
+		var cf: Dictionary = sdb.get_character_frame(char_prefix, act_name, f_idx, hide_body, hide_hat, char_tint)
 		if not cf.is_empty():
 			sp_static.texture = cf.static_texture
 			sp_static.position = -cf.offset + Vector2(0.0, dismount_dy)
@@ -2491,19 +2547,25 @@ func _update_id_deco_visual(sdb: Object) -> void:
 	if not is_instance_valid(sp_id_deco):
 		return
 	var id_path: String = cosmetics.id_deco if cosmetics.id_deco != "" else equipped_id_deco
-	if id_path == "" or not is_instance_valid(name_lbl) or not name_lbl.visible:
+	var show_name: bool = is_instance_valid(name_lbl) and name_lbl.visible
+	if id_path == "" or (not show_name and not ui_preview_mode):
 		sp_id_deco.visible = false
 		return
 	var norm_id: String = id_path if id_path.begins_with("IDDeco/") else "IDDeco/" + id_path
-	var f: Dictionary = sdb.get_frame(norm_id, 0)
+	var id_cnt: int = maxi(1, int(sdb.get_frame_count(norm_id)))
+	var id_frame: int = (cosmetic_anim_ticks / 3) % id_cnt
+	var f: Dictionary = sdb.get_frame(norm_id, id_frame)
+	if f.is_empty():
+		f = sdb.get_frame(norm_id, 0)
 	if f.is_empty():
 		sp_id_deco.visible = false
 		return
 	sp_id_deco.visible = true
 	sp_id_deco.texture = f.texture
-	var id_y: float = -76.0 if mount == null else -84.0
+	var id_y: float = -54.0 if ui_preview_mode else (-76.0 if mount == null else -84.0)
 	sp_id_deco.position = Vector2(20.0, id_y)
-	name_lbl.position = Vector2(0.0, id_y - name_lbl.size.y * 0.5)
+	if is_instance_valid(name_lbl):
+		name_lbl.position = Vector2(0.0, id_y - name_lbl.size.y * 0.5)
 
 func _update_cosmetics_visuals(sdb: Object, state_idx: int, base_frame_idx: int, dy_offset: float) -> void:
 	_update_id_deco_visual(sdb)
@@ -2514,9 +2576,15 @@ func _update_cosmetics_visuals(sdb: Object, state_idx: int, base_frame_idx: int,
 			sp_char_deco.visible = false
 		else:
 			var norm_cd: String = cd_path if cd_path.begins_with("CharDeco/") else "CharDeco/" + cd_path
-			var cf: Dictionary = sdb.get_frame("%s%s" % [norm_cd, DIR_NAMES[clampi(dir, 0, 3)]], 0)
+			var cd_dir_path: String = "%s%s" % [norm_cd, DIR_NAMES[clampi(dir, 0, 3)]]
+			var cd_cnt: int = int(sdb.get_frame_count(cd_dir_path))
+			if cd_cnt <= 0:
+				cd_dir_path = norm_cd
+				cd_cnt = maxi(1, int(sdb.get_frame_count(cd_dir_path)))
+			var cd_frame: int = (cosmetic_anim_ticks / 3) % maxi(1, cd_cnt)
+			var cf: Dictionary = sdb.get_frame(cd_dir_path, cd_frame)
 			if cf.is_empty():
-				cf = sdb.get_frame(norm_cd, 0)
+				cf = sdb.get_frame(cd_dir_path, 0)
 			if not cf.is_empty():
 				sp_char_deco.visible = true
 				sp_char_deco.texture = cf.texture
@@ -2562,12 +2630,14 @@ func _update_cosmetics_visuals(sdb: Object, state_idx: int, base_frame_idx: int,
 			a_sp.visible = true
 			a_sp.texture = df["adjust_texture"]
 			a_sp.modulate = team_color
+			a_sp.z_index = -1 if active[i].contains("_50_") else 0
 			a_sp.position = -Vector2(df["adjust_offset"]) + Vector2(0.0, dy_offset)
 		else:
 			a_sp.visible = false
 		if df.get("static_texture") != null:
 			s_sp.visible = true
 			s_sp.texture = df["static_texture"]
+			s_sp.z_index = -1 if active[i].contains("_50_") else 0
 			s_sp.position = -Vector2(df["static_offset"]) + Vector2(0.0, dy_offset)
 		else:
 			s_sp.visible = false

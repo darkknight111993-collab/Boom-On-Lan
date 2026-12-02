@@ -169,10 +169,19 @@
   - `CSpecialTileAttrList` parses `type="rankrecord"` -> `1` and `type="hackingcheckarea"` -> `2` (`attr1 <= 0` -> `-1`).
   - `CComponentAddOnSpecialTile`: stepping on `type==2, attr1=1` triggers checkpoint once (deduped on repeat step); stepping on `type==1` locks `finished[i] = true` and freezes `player_times[slot]`.
   - `CMapActionTileControl`: parses `tiletype="static", col=5, row=3, state=2, repeat=1` -> `tile_type=1, col=5, row=3, state=2, repeat=1`.
+- **TV-ST6 (Multi-cell `CGOTileStatic` footprints, `0x735DC9..0x735EF3` / `0x7295D8` / `0x729890` / `0x72C345` / `0x72C0DF` / `0x72C18E` / `0x5CA183`):**
+  - **Footprint expansion (`0x735DC9..0x735E5F`):** In `CPlayMap::LoadMap`, when `sub_5CA167` (`tile_type == 1` Static) is true, `sub_7295D8(play_map, row_y, col_x, 1)` marks `CSecureBool` `hard_blocked[row_y][col_x] = 1` over `row_y in [anchor_y - height + 1 .. anchor_y]` and `col_x in [anchor_x .. anchor_x + width - 1]` (stride `1212 * row_y + 12 * col_x`).
+  - **Per-cell `no_spring` expansion (`0x735E5F..0x735EF3`):** `sub_5CA183(&tile_info)` returns `b[12..15]` for `type == 1` (and `b[28..31]` for `type == 3`, `0` otherwise). If non-zero, `sub_7298E9(play_map, row_y, col_x)` marks `no_spring` across the exact same `(width × height)` footprint.
+  - **Explosion ray blocking (`0x72C345` / `0x5B3EA2` / `0x5B4779`):** `sub_72C345` returns `14` (solid wall) and flame raycasters (`0x5B3EA2`, `0x5B4779`) abort whenever `sub_729890(play_map, col, row)` is true.
+  - **Item drop / spawn blocking (`0x72C0DF` / `0x72B684` / `0x701B11 -> 0x72C18E -> 0x71FC77`):** Item drop placement (`0x701B11` via `sub_72C18E(play_map, col, row, 1, 0)`) and `sub_72C0DF` / `sub_72B684` reject any cell where `sub_729890` is true.
+  - **Spring jump behavior (`0x72C18E` + `0x5CA183`):**
+    - `Patrit14`: `Tile04_Static/MastTileA` (`id=1191`, `width=3, height=1, no_spring=0`) at `(6, 6)` -> hard-blocks `(6, 6), (7, 6), (8, 6)` for movement, flame rays, and item drops; `no_spring == 0` so Spring can jump **over** `(6, 6)..(8, 6)` (cannot land **on** them because `sub_72C18E` returns `1`).
+    - `Cemetery05`: `Tile10_Static/Oldtree00` (`id=1644`, `width=4, height=2, no_spring=0`) at `(6, 6)` -> hard-blocks `(6..9, 5..6)` for movement, flame rays, and item drops; Spring can jump **over** any row/column of the `4×2` footprint.
 
 ---
 
 ## Functions covered (address list)
+- **Multi-Cell `CGOTileStatic` Footprint & `no_spring`:** `0x735DC9..0x735EF3`, `0x7295D8`, `0x729890`, `0x7298E9`, `0x5CA183`, `0x72C345`, `0x72C421`, `0x72C0DF`, `0x72C18E`, `0x72B684`, `0x701B11`, `0x71FC77`, `0x5B3EA2`, `0x5B4779`
 - `CSpecialTileAttrList`: `0x4020A4`, `0x4022BC`, `0x402123`, `0x402410`, `0x492577`, `0x49235C`, `0x724C30`
 - `CComponentAddOnSpecialTile`: `0x485A26`, `0x485319`, `0x4858DA`, `0x48552E`, `0x485759`, `0x4858FE`, `0x4849D1`, `0x485701`, `0x484A05`
 - `CMapActionTileControl`: `0x776DA9`, `0x776F14`, `0x776E2D`, `0x97A1E2`, `0x97A229`, `0x97A336`, `0x7BFD01` (`0x7c06dd..0x7c078b`)

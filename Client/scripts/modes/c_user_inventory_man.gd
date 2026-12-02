@@ -5,6 +5,9 @@ extends RefCounted
 ## Ported from CA.exe CUserInventoryMan (0xe48740, 0x8BA9DF) & CUserItemMan (0xe487fc, 0x8C07AC).
 
 const CGOItemBoxClass = preload("res://scripts/objects/cgo_item_box.gd")
+const CGOBomberCosmeticsClass = preload("res://scripts/objects/cgo_bomber_cosmetics.gd")
+
+const AVATAR_SLOT_KEYS: Array[String] = ["hat", "face", "upper", "pants", "back", "shoes", "set_21", "cloth", "full_set"]
 
 const PERSONAL_SLOT_COUNT: int = 6
 const DEFAULT_BOMB_SKIN: String = "Bomb/Bomb00"
@@ -26,11 +29,20 @@ var cash: int = 1000
 var owned_items: Dictionary = {} # item_id -> {"count": int, "equipped": bool, "item_code": String, "slot_type": String, "sprite": String, "item_type": int, "trap_type": int}
 var equipped_cosmetics: Dictionary = {
 	"hat": "",
-	"cloth": "",
 	"face": "",
+	"upper": "",
+	"pants": "",
+	"back": "",
+	"shoes": "",
+	"set_21": "",
+	"cloth": "",
+	"full_set": "",
 	"char_deco": "",
 	"id_deco": "",
+	"flag": "",
 	"bomb_skin": DEFAULT_BOMB_SKIN,
+	"kill_effect": "",
+	"pet": "",
 	"mount": "",
 	"character": DEFAULT_CHARACTER,
 }
@@ -94,16 +106,63 @@ func equip_item(entry: Dictionary) -> bool:
 		return true
 	if not equipped_cosmetics.has(slot_type):
 		return false
-	# Clear previous equipped flag for same slot_type
+	# Clear conflicting AvatarDeco / CharDeco slots per CA.exe GetSlotConflicts (0x8BE9E1)
+	var target_av_slot: int = CGOBomberCosmeticsClass.slot_key_to_avatar_slot(slot_type, item_code)
+	var cleared_slots: Dictionary = {slot_type: true}
+	if target_av_slot >= 0:
+		var conflicts: Array[int] = CGOBomberCosmeticsClass.get_conflicting_slots(target_av_slot)
+		for k_slot: String in AVATAR_SLOT_KEYS:
+			var existing_code: String = str(equipped_cosmetics.get(k_slot, ""))
+			var k_idx: int = CGOBomberCosmeticsClass.slot_key_to_avatar_slot(k_slot, existing_code)
+			if k_idx >= 0 and conflicts.has(k_idx):
+				equipped_cosmetics[k_slot] = ""
+				cleared_slots[k_slot] = true
+		var cd_existing: String = str(equipped_cosmetics.get("char_deco", ""))
+		if cd_existing != "":
+			var cd_slot_idx: int = CGOBomberCosmeticsClass.parse_char_deco_slot(cd_existing)
+			if CGOBomberCosmeticsClass.get_conflicting_char_deco_for_avatar(target_av_slot).has(cd_slot_idx):
+				equipped_cosmetics["char_deco"] = ""
+				cleared_slots["char_deco"] = true
+	elif slot_type == "char_deco":
+		var cd_slot_idx: int = CGOBomberCosmeticsClass.parse_char_deco_slot(item_code)
+		var cd_conf: Array = CGOBomberCosmeticsClass.get_char_deco_conflicts(cd_slot_idx).get("avatar", [])
+		for k_slot: String in AVATAR_SLOT_KEYS:
+			var existing_code: String = str(equipped_cosmetics.get(k_slot, ""))
+			var k_idx: int = CGOBomberCosmeticsClass.slot_key_to_avatar_slot(k_slot, existing_code)
+			if k_idx >= 0 and cd_conf.has(k_idx):
+				equipped_cosmetics[k_slot] = ""
+				cleared_slots[k_slot] = true
+	# Clear previous equipped flag for same or conflicting slot_types
 	for k: String in owned_items.keys():
 		var rec: Dictionary = owned_items[k]
-		if str(rec.get("slot_type", "")) == slot_type:
+		if cleared_slots.has(str(rec.get("slot_type", ""))):
 			rec["equipped"] = false
 	equipped_cosmetics[slot_type] = item_code
 	var item_id: String = str(entry.get("id", ""))
 	if item_id != "" and owned_items.has(item_id):
 		(owned_items[item_id] as Dictionary)["equipped"] = true
 	return true
+
+func filter_incompatible_avatar_cosmetics(char_code: String) -> Array[String]:
+	# Clear AvatarDeco items incompatible with char_code per CA.exe 0x970BBC / 0x8028A2
+	var clean: String = char_code.get_file()
+	if clean.begins_with("C"):
+		clean = clean.substr(1)
+	var new_char_id: int = int(clean) if clean.is_valid_int() else 0
+	var cleared: Array[String] = []
+	for k_slot: String in AVATAR_SLOT_KEYS:
+		var code: String = str(equipped_cosmetics.get(k_slot, ""))
+		if code == "":
+			continue
+		var eq_cid: int = CGOBomberCosmeticsClass.parse_avatar_deco_char_id(code)
+		if eq_cid >= 0 and not CGOBomberCosmeticsClass.is_char_compatible(eq_cid, new_char_id):
+			equipped_cosmetics[k_slot] = ""
+			cleared.append(k_slot)
+	for k: String in owned_items.keys():
+		var rec: Dictionary = owned_items[k]
+		if cleared.has(str(rec.get("slot_type", ""))):
+			rec["equipped"] = false
+	return cleared
 
 func unequip_slot(slot_type: String) -> void:
 	if not equipped_cosmetics.has(slot_type):

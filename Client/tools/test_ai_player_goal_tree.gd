@@ -148,15 +148,27 @@ func _test_tv_ai2_evaluators() -> void:
 	_check(d_aside >= 5.0 and d_aside <= 30.0, "TV-AI2: MoveAside with flag 1 in [5..30]")
 	_check(d_push >= 1.0 and d_push <= 10.0, "TV-AI2: PushBlock in [1..10]")
 
-	# PushBlock spawns CAIGoalMove (0x78ECF3) and holds push dir once adjacent to movable box
+	# PushBlock spawns CAIGoalMove (mode 7, 0x78ECF3) with path ending ON movable box cell
 	var push_path: Array[Vector2i] = [Vector2i(2, 1)]
 	var push_goal := CAIGoalClass.CAIGoalPushBlock.new(push_path)
 	push_goal.activate(ctx, 10)
 	var push_sub := push_goal.get_active_subgoal()
-	_check(push_sub is CAIGoalClass.CAIGoalMove and push_sub.goal_id == CAIGoalClass.GOAL_MOVE, "TV-AI2: PushBlock spawns CAIGoalMove (0x78ECF3)")
-	var push_adj := CAIGoalClass.CAIGoalPushBlock.new([])
-	var push_res: Dictionary = push_adj.process(ctx, 10) # cur=(1,1), movable box at (2,1), open at (3,1) -> RIGHT (3)
-	_check(int(push_res.status) == CAIGoalClass.STATUS_ACTIVE and int(push_res.action) == 3, "TV-AI2: PushBlock holds push direction (RIGHT=3) into movable box")
+	_check(push_sub is CAIGoalClass.CAIGoalMove and push_sub.goal_id == CAIGoalClass.GOAL_MOVE and (push_sub as CAIGoalClass.CAIGoalMove).allow_push_box, "TV-AI2: PushBlock spawns CAIGoalMove mode 7 (0x78ECF3)")
+	var push_res: Dictionary = push_goal.process(ctx, 10) # cur=(1,1), movable box at (2,1), open at (3,1) -> RIGHT (3)
+	_check(int(push_res.status) == CAIGoalClass.STATUS_ACTIVE and int(push_res.action) == 3, "TV-AI2: PushBlock steers RIGHT (3) straight into movable box (0x78DEFE)")
+	# Bomb or player on far side (3,1) must reject horizontal push path (0x798899 / 0x798821)
+	var push_block_grid := CGridManClass.new(5, 3)
+	push_block_grid.set_tile(Vector2i(2, 0), CGridManClass.TILE_STATIC)
+	push_block_grid.set_tile(Vector2i(2, 2), CGridManClass.TILE_STATIC)
+	push_block_grid.set_tile(Vector2i(2, 1), CGridManClass.TILE_MOVABLE_BOX)
+	push_block_grid.player_cells[Vector2i(3, 1)] = true
+	_check(push_block_grid.find_push_block_path(Vector2i(1, 1), 10).is_empty(), "TV-AI2: PushBlock rejects box with player on far side (0x798821)")
+
+	# Directional bush/tent passability (0x793999 / 0x793D20): bot inside bush at (2,2) with ONLY Down(3) open must exit Down
+	var bush_grid := CGridManClass.new(5, 5)
+	bush_grid.set_passable_mask(Vector2i(2, 2), 1 << 3) # only Down (bit 3) open to exit
+	var bush_exit_path: Array[Vector2i] = bush_grid.find_path(Vector2i(2, 2), func(c: Vector2i) -> bool: return c == Vector2i(2, 1), false, 10)
+	_check(not bush_exit_path.is_empty() and bush_exit_path[0] == Vector2i(2, 3), "TV-AI2: Bot inside one-way bush exits via open dir (0x793999)")
 
 	# MoveAside streak -> CAIGoalWait (ID 13, 0x78E45B)
 	var grid_aside := CGridManClass.new(5, 5) # empty safe grid -> only MoveAside evaluator scores > 0
@@ -272,7 +284,36 @@ func _test_tv_ai4_auto_items() -> void:
 	var ap_lo := CAIPlayerClass.new(3, 0, grid)
 	var act_lo: int = ap_lo.update(ctx_sh, 10)
 	_check((act_lo & CComponentAddOnAIClass.ACTION_ITEM) == 0 and ap_lo.last_requested_item == "", "TV-AI4: Lv0 (no flag 4) does not auto-use Shield")
-	print("  [PASS] TV-AI4: Auto-Shield (0x790CB5) & Auto-Needle (0x790D50) gated by Ability flag 4")
+
+	# Spring escape fallback (CAIGoalEscape::TryUseSpringEscape 0x78B82C + CGridMan::CanSpringEscape 0x794D06)
+	var sp_grid := CGridManClass.new(7, 7)
+	sp_grid.set_tile(Vector2i(1, 4), CGridManClass.TILE_STATIC) # Left dist=2 wall
+	sp_grid.set_tile(Vector2i(0, 4), CGridManClass.TILE_STATIC) # Left dist=3 wall
+	sp_grid.set_tile(Vector2i(2, 4), CGridManClass.TILE_BOX)    # Left dist=1 blocked
+	sp_grid.set_tile(Vector2i(4, 4), CGridManClass.TILE_BOX)    # Right blocked
+	sp_grid.set_tile(Vector2i(3, 5), CGridManClass.TILE_BOX)    # Down blocked
+	sp_grid.set_tile(Vector2i(3, 2), CGridManClass.TILE_BOX)    # Up dist=2 blocked
+	sp_grid.add_bomb(Vector2i(3, 3), 2, 10, 100)                # Up dist=1 bomb (blocked)
+	sp_grid.add_bomb(Vector2i(3, 4), 2, 10, 100)                # Current cell bomb
+	# Up dist=3 is (3, 1) -> open & safe! Needs 2 jump charges to leap over (3,3) + (3,2)
+	_check(not sp_grid.can_spring_escape(Vector2i(3, 4), 1, 1, 10), "TV-AI4: Spring 1 charge cannot clear 2 obstacles (0x794D06)")
+	_check(sp_grid.can_spring_escape(Vector2i(3, 4), 1, 2, 10), "TV-AI4: Spring 2 charges clears (3,3)+(3,2) to safe (3,1) (0x794D06)")
+	var ap_sp := CAIPlayerClass.new(4, 4, sp_grid)
+	var ctx_sp := {
+		"cell": Vector2i(3, 4),
+		"hitbox": Rect2(125.0, 165.0, 30.0, 30.0),
+		"alive": true,
+		"in_bubble": false,
+		"is_springing": false,
+		"spring_charges": 2,
+		"has_shield": false,
+	}
+	var act_sp: int = ap_sp.update(ctx_sp, 10)
+	_check((act_sp & CComponentAddOnAIClass.ACTION_ITEM) != 0 and ap_sp.last_requested_item == "Item/Spring" and ap_sp.last_requested_spring_dir == 1 and (act_sp & CComponentAddOnAIClass.ACTION_MOVE_MASK) == 0, "TV-AI4: Lv4 trapped in dead-end uses Item/Spring UP (0x78B82C)")
+	var ap_sp_lo := CAIPlayerClass.new(5, 0, sp_grid)
+	var act_sp_lo: int = ap_sp_lo.update(ctx_sp, 10)
+	_check((act_sp_lo & CComponentAddOnAIClass.ACTION_ITEM) == 0 and ap_sp_lo.last_requested_item == "", "TV-AI4: Lv0 (no flag 4) does not auto-use Spring")
+	print("  [PASS] TV-AI4: Auto-Shield (0x790CB5), Auto-Needle (0x790D50) & Spring Escape (0x78B82C) gated by Ability flag 4")
 
 func _test_tv_ai5_monster_adapter() -> void:
 	_check(CAIPlayerClass.CAIMonsterAdapter.supports_npc_type(29) == true, "TV-AI5: NpcType 29 supported")

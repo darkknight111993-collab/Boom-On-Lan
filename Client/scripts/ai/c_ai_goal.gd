@@ -138,16 +138,18 @@ class CAIGoalMove extends CAIGoal:
 	var path: Array[Vector2i] = []
 	var allow_danger: bool = false
 	var exact_stop: bool = true
+	var allow_push_box: bool = false # mode == 7 (sub_78DEFE @ 0x78DF19)
 	var last_dir: int = -1       # *a3 in sub_788924 (0=L,1=U,2=R,3=D)
 	var hold_count: int = 0      # *a4 in sub_788924 (holds direction up to 3 ticks)
 	var last_waypoint_tick: int = -1
 	var prev_waypoint: Vector2i = Vector2i(-1, -1)
 
-	func _init(p_path: Array[Vector2i] = [], p_allow_danger: bool = false, p_exact_stop: bool = true) -> void:
+	func _init(p_path: Array[Vector2i] = [], p_allow_danger: bool = false, p_exact_stop: bool = true, p_allow_push_box: bool = false) -> void:
 		super._init(GOAL_MOVE)
 		path = p_path.duplicate()
 		allow_danger = p_allow_danger
 		exact_stop = p_exact_stop
+		allow_push_box = p_allow_push_box
 
 	func activate(ctx: Dictionary, now_tick: int) -> void:
 		status = STATUS_ACTIVE
@@ -319,12 +321,14 @@ class CAIGoalStupid extends CAIGoal:
 ## Composite: escape to nearest safe cell (CAIGoalEscape 0x78B642/0x78B95F, ID 5).
 class CAIGoalEscape extends CAIGoalComposite:
 	var start_tick: int = -1
+	var requested_spring_dir: int = -1 # CA dir 0=L,1=U,2=R,3=D (sub_78B82C)
 
 	func _init() -> void:
 		super._init(GOAL_ESCAPE)
 
 	func activate(ctx: Dictionary, now_tick: int) -> void:
 		start_tick = now_tick
+		requested_spring_dir = -1
 		status = STATUS_ACTIVE
 		remove_all_subgoals()
 		var grid: CGridManClass = ctx.get("grid", null)
@@ -338,9 +342,37 @@ class CAIGoalEscape extends CAIGoalComposite:
 			return
 		add_subgoal(CAIGoalMove.new(path, true))
 
+	func _try_spring_escape(ctx: Dictionary, now_tick: int) -> bool:
+		# Exact CA.exe sub_78B82C (0x78B82C) + sub_7888B2 (0x7888B2) + sub_794D06 (0x794D06)
+		requested_spring_dir = -1
+		if not bool(ctx.get("alive", true)) or bool(ctx.get("in_bubble", false)) or bool(ctx.get("is_springing", false)):
+			return false
+		var flags: Array = ctx.get("ability_flags", [])
+		if not (4 in flags):
+			return false
+		var max_j: int = mini(int(ctx.get("spring_charges", 0)), 3)
+		if max_j <= 0:
+			return false
+		var grid: CGridManClass = ctx.get("grid", null)
+		if grid == null:
+			return false
+		var cur: Vector2i = ctx.get("cell", Vector2i.ZERO)
+		for d in range(4):
+			if grid.can_spring_escape(cur, d, max_j, now_tick):
+				requested_spring_dir = d
+				return true
+		return false
+
 	func process(ctx: Dictionary, now_tick: int) -> Dictionary:
+		requested_spring_dir = -1
 		if status == STATUS_INACTIVE:
 			activate(ctx, now_tick)
+		if status == STATUS_FAILED:
+			if _try_spring_escape(ctx, now_tick):
+				remove_all_subgoals()
+				status = STATUS_ACTIVE
+				return {"status": STATUS_ACTIVE, "action": 0}
+			return {"status": STATUS_FAILED, "action": 0}
 		var res: Dictionary = process_subgoals(ctx, now_tick)
 		status = int(res.status)
 		# Exact 0x78B95F -> 0x78B6AD (Ability 6 hesitation): clear move bits during initial hesitation ticks
@@ -351,6 +383,12 @@ class CAIGoalEscape extends CAIGoalComposite:
 				var hes_ticks: int = int(round(CComponentAddOnAIClass.eval_ability_ramp(ab6, now_tick)))
 				if hes_ticks > 0 and (now_tick - start_tick) < hes_ticks:
 					res["action"] = int(res.action) & ~CComponentAddOnAIClass.ACTION_MOVE_MASK
+		# Exact 0x78BA29 -> sub_78B82C: when walking escape fails, try Item/Spring leap over obstacle
+		if status == STATUS_FAILED and _try_spring_escape(ctx, now_tick):
+			remove_all_subgoals()
+			status = STATUS_ACTIVE
+			res["status"] = STATUS_ACTIVE
+			res["action"] = int(res.action) & ~CComponentAddOnAIClass.ACTION_MOVE_MASK
 		# Exact 0x78B95F -> 0x78B82C: if path finished but cell still unsafe, loop & re-escape
 		if status == STATUS_COMPLETED:
 			var grid: CGridManClass = ctx.get("grid", null)
@@ -474,55 +512,43 @@ class CAIGoalMoveAside extends CAIGoalComposite:
 ## Composite: push movable box (CAIGoalPushBlock 0x78ED6F/0x78ECF3/0x78EC92, ID 8).
 class CAIGoalPushBlock extends CAIGoalComposite:
 	var target_path: Array[Vector2i] = []
-	var push_dir_bits: int = 0
 	var push_box_cell: Vector2i = Vector2i(-1, -1)
-	var push_ticks_left: int = 0
+	var push_beyond_cell: Vector2i = Vector2i(-1, -1)
 
 	func _init(p_path: Array[Vector2i] = []) -> void:
 		super._init(GOAL_PUSH_BLOCK)
 		target_path = p_path.duplicate()
 
-	func activate(_ctx: Dictionary, _now_tick: int) -> void:
-		# Exact sub_78ECF3: spawns CAIGoalMove (mode 7) along target_path
+	func activate(ctx: Dictionary, _now_tick: int) -> void:
+		# Exact sub_78ECF3: spawns CAIGoalMove (mode 7) along target_path ending ON the movable box cell
 		status = STATUS_ACTIVE
-		push_dir_bits = 0
 		push_box_cell = Vector2i(-1, -1)
-		push_ticks_left = 0
+		push_beyond_cell = Vector2i(-1, -1)
 		remove_all_subgoals()
-		if not target_path.is_empty():
-			add_subgoal(CAIGoalMove.new(target_path, false))
+		if target_path.is_empty():
+			status = STATUS_COMPLETED
+			return
+		push_box_cell = target_path[target_path.size() - 1]
+		var prev_c: Vector2i = target_path[target_path.size() - 2] if target_path.size() >= 2 else ctx.get("cell", Vector2i.ZERO)
+		push_beyond_cell = push_box_cell + (push_box_cell - prev_c)
+		add_subgoal(CAIGoalMove.new(target_path, false, true, true))
 
 	func process(ctx: Dictionary, now_tick: int) -> Dictionary:
 		if status == STATUS_INACTIVE:
 			activate(ctx, now_tick)
-		if not subgoals.is_empty():
-			var res: Dictionary = process_subgoals(ctx, now_tick)
-			if int(res.status) != STATUS_COMPLETED:
-				return res
-			# Arrived adjacent to movable box; transition to push-hold phase
-			status = STATUS_ACTIVE
-		var grid: CGridManClass = ctx.get("grid", null)
-		var cur: Vector2i = ctx.get("cell", Vector2i.ZERO)
-		if grid == null:
-			status = STATUS_FAILED
-			return {"status": STATUS_FAILED, "action": 0}
-		if push_dir_bits == 0:
-			for i in range(4):
-				var d: Vector2i = CGridManClass.DIRS[i]
-				if grid.get_tile(cur + d) == CGridManClass.TILE_MOVABLE_BOX and grid.is_walkable(cur + d * 2) and grid.is_cell_safe(cur + d * 2, now_tick):
-					push_dir_bits = i + 1
-					push_box_cell = cur + d
-					push_ticks_left = 12 # >= 0.15s hold at 30ms or 60fps
-					break
-			if push_dir_bits == 0:
-				status = STATUS_COMPLETED
-				return {"status": STATUS_COMPLETED, "action": 0}
-		if grid.get_tile(push_box_cell) != CGridManClass.TILE_MOVABLE_BOX or push_ticks_left <= 0:
-			status = STATUS_COMPLETED
+		if status == STATUS_COMPLETED or subgoals.is_empty():
 			return {"status": STATUS_COMPLETED, "action": 0}
-		push_ticks_left -= 1
-		status = STATUS_ACTIVE
-		return {"status": STATUS_ACTIVE, "action": push_dir_bits}
+		var grid: CGridManClass = ctx.get("grid", null)
+		if grid != null and push_box_cell != Vector2i(-1, -1):
+			# Abort cleanly if target box disappeared or far side became blocked before we pushed it
+			if grid.get_tile(push_box_cell) == CGridManClass.TILE_MOVABLE_BOX:
+				if not grid.is_walkable(push_beyond_cell) or grid.bomb_cells.has(push_beyond_cell) or grid.player_cells.has(push_beyond_cell):
+					remove_all_subgoals()
+					status = STATUS_FAILED
+					return {"status": STATUS_FAILED, "action": 0}
+		var res: Dictionary = process_subgoals(ctx, now_tick)
+		status = int(res.status)
+		return res
 
 
 ## Composite: rescue trapped teammate (CAIGoalSave 0x78EE20/0x78EF70, ID 6).
@@ -716,9 +742,9 @@ class CAIGoalMoveAsideEvaluator extends CAIGoalEvaluator:
 			return 0
 		var cur: Vector2i = ctx.get("cell", Vector2i.ZERO)
 		var safe_nbrs: Array[Vector2i] = []
-		for d in CGridManClass.DIRS:
-			var nc: Vector2i = cur + d
-			if grid.is_walkable(nc) and not grid.bomb_cells.has(nc) and grid.is_cell_safe(nc, now_tick):
+		for d_idx in range(4):
+			var nc: Vector2i = cur + CGridManClass.DIRS[d_idx]
+			if grid.can_step_dir(cur, d_idx) and grid.is_walkable(nc) and not grid.bomb_cells.has(nc) and grid.is_cell_safe(nc, now_tick):
 				safe_nbrs.append(nc)
 		if safe_nbrs.is_empty():
 			return 0
@@ -733,22 +759,14 @@ class CAIGoalPushBlockEvaluator extends CAIGoalEvaluator:
 		super._init(GOAL_PUSH_BLOCK)
 
 	func calculate_desirability(ctx: Dictionary, now_tick: int, rng: RandomNumberGenerator = null) -> int:
-		# Exact sub_78CED8: 1..10 if movable box path found
+		# Exact sub_78CED8 -> sub_79BA1D: 1..10 if movable box path found (ending on the box cell)
 		last_path.clear()
 		var grid: CGridManClass = ctx.get("grid", null)
 		if grid == null:
 			return 0
 		var cur: Vector2i = ctx.get("cell", Vector2i.ZERO)
-		var adj_mov := func(c: Vector2i) -> bool:
-			for d in CGridManClass.DIRS:
-				if grid.get_tile(c + d) == CGridManClass.TILE_MOVABLE_BOX and grid.is_walkable(c + d * 2) and grid.is_cell_safe(c + d * 2, now_tick):
-					return true
-			return false
-		var already_adj: bool = adj_mov.call(cur)
-		var path: Array[Vector2i] = []
-		if not already_adj:
-			path = grid.find_path(cur, adj_mov, false, now_tick)
-		if path.is_empty() and not already_adj:
+		var path: Array[Vector2i] = grid.find_push_block_path(cur, now_tick)
+		if path.is_empty():
 			return 0
 		last_path = path
 		return _roll_range(1, 10, rng)
@@ -759,7 +777,8 @@ class CAIGoalThink extends CAIGoalComposite:
 	var evaluators: Array[CAIGoalEvaluator] = []
 	var move_aside_streak: int = 0 # this[27]
 	var move_aside_limit: int = 3  # this[28]: 3 or 6 (0x791382)
-	var requested_item: String = "" # "Item/Shield" (0x790CB5) or "Item/ItemNiddle" (0x790D50)
+	var requested_item: String = "" # "Item/Shield" (0x790CB5), "Item/ItemNiddle" (0x790D50), or "Item/Spring" (0x78B82C)
+	var requested_spring_dir: int = -1 # CA dir 0=L,1=U,2=R,3=D
 	var abilities_nerfed: bool = false
 
 	func _init(is_tutorial: bool = false, disable_fight: bool = false, extended_streak: bool = false) -> void:
@@ -896,16 +915,21 @@ class CAIGoalThink extends CAIGoalComposite:
 		return path
 
 	func process(ctx: Dictionary, now_tick: int) -> Dictionary:
-		# Exact sub_790E77: arbitrate if empty -> process_subgoals -> Auto-Shield (0x790CB5) & Auto-Needle (0x790D50)
+		# Exact sub_790E77: arbitrate if empty -> process_subgoals -> Spring Escape (0x78B82C), Auto-Shield (0x790CB5) & Auto-Needle (0x790D50)
 		requested_item = ""
+		requested_spring_dir = -1
 		var rng: RandomNumberGenerator = ctx.get("rng", null)
 		if subgoals.is_empty():
 			arbitrate(ctx, now_tick, rng)
 		var res: Dictionary = process_subgoals(ctx, now_tick)
+		var active_sg: CAIGoal = get_active_subgoal()
+		if active_sg is CAIGoalEscape and (active_sg as CAIGoalEscape).requested_spring_dir >= 0:
+			requested_item = "Item/Spring"
+			requested_spring_dir = (active_sg as CAIGoalEscape).requested_spring_dir
 		var flags: Array = ctx.get("ability_flags", [])
 		var grid: CGridManClass = ctx.get("grid", null)
 		# Auto-Shield (0x790CB5)
-		if (4 in flags) and not bool(ctx.get("is_shielded", false)) and bool(ctx.get("has_shield", false)):
+		if requested_item.is_empty() and (4 in flags) and not bool(ctx.get("is_shielded", false)) and bool(ctx.get("has_shield", false)):
 			var hb: Rect2 = ctx.get("hitbox", Rect2())
 			if grid != null and grid.is_hitbox_in_danger(hb, now_tick):
 				requested_item = "Item/Shield"

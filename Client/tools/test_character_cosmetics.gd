@@ -21,6 +21,8 @@ func _init() -> void:
 	_test_tv_c4_mutual_exclusion()
 	_test_tv_c5_state_to_frame_mapping()
 	_test_tv_c6_iddx_fallback_and_bomber_render()
+	_test_tv_c7_full_slots_and_cross_conflicts()
+	_test_tv_c8_composite_draw_order()
 
 	if _fails > 0:
 		printerr("Character cosmetics tests FAILED: %d" % _fails)
@@ -134,13 +136,119 @@ func _test_tv_c6_iddx_fallback_and_bomber_render() -> void:
 	_assert(not b._deco_static_nodes[0].visible and not b.sp_char_deco.visible and not b.sp_id_deco.visible, "TV-C6: bush conceal hides all cosmetics")
 	b.set_bomber_visible(true)
 
-	# Bubble trap hides AvatarDeco & CharDeco
+	# Bubble trap hides AvatarDeco & CharDeco, renders 50% translucent -> denser before pop (0x574463)
 	b.trap_in_bubble()
 	_assert(not b._deco_static_nodes[0].visible and not b.sp_char_deco.visible, "TV-C6: bubble trap hides AvatarDeco & CharDeco")
+	_assert(is_equal_approx(b.sp_bubble.modulate.a, 0.5) and b.sp_static.scale == Vector2(0.85, 0.85), "TV-C6: bubble starts at 50% alpha (128/256) and 85% character scale")
+	b.bubble_elapsed_ticks = 0
+	b._update_visuals()
+	var tex_b0: Texture2D = b.sp_static.texture
+	b.bubble_elapsed_ticks = 4
+	b._update_visuals()
+	_assert(b.sp_static.texture != null, "TV-C6: LockedIn frame advances at tick 4 (0x596F58)")
+	b.bubble_elapsed_ticks = 15
+	b._update_visuals()
+	var center_x: float = b.sp_static.position.x + 0.85 * float(b.sp_static.texture.get_width()) * 0.5
+	_assert(absf(center_x - 20.0) <= 1.5, "TV-C6: LockedIn character horizontally centered at tile x+20 (got %.2f)" % center_x)
+	_assert(is_equal_approx(b.sp_bubble.position.y, -66.0), "TV-C6: sp_bubble bobs vertically with bob_y (0x597110)")
+	b.bubble_elapsed_ticks = 175
+	b._update_visuals()
+	_assert(b.sp_bubble.modulate.a > 0.70 and b.sp_bubble.modulate.a < 0.75, "TV-C6: bubble alpha increases smoothly toward opaque after tick 150")
+	b.rescue()
+	_assert(is_equal_approx(b.sp_bubble.modulate.a, 196.0 / 256.0) and b.sp_static.scale == Vector2.ONE, "TV-C6: rescue sets bubble alpha 196/256 and restores 100% scale")
+	b.trap_in_bubble()
 
 	# Ghost mode hides AvatarDeco & CharDeco
 	b.enter_ghost_mode()
 	_assert(not b._deco_static_nodes[0].visible and not b.sp_char_deco.visible, "TV-C6: ghost mode hides AvatarDeco & CharDeco")
 
 	b.queue_free()
+	sdb.queue_free()
+
+func _test_tv_c7_full_slots_and_cross_conflicts() -> void:
+	_assert(CosmeticsClass.CHAR_DECO_SLOTS == 9 and CosmeticsClass.MOTION_BLUR_SLOTS == 9, "TV-C7: 9 CharDeco & 9 MotionBlur slots")
+	_assert(CosmeticsClass.parse_avatar_deco_part_code("AvatarDeco/A06_41_0002") == 41, "TV-C7: parse part code 41")
+	_assert(CosmeticsClass.part_code_to_slot(41) == 11 and CosmeticsClass.part_code_to_slot(21) == 10, "TV-C7: part_code_to_slot maps 41->11, 21->10")
+	_assert(CosmeticsClass.slot_key_to_avatar_slot("face", "AvatarDeco/A02_20_0001") == 2, "TV-C7: face -> slot 2")
+	_assert(CosmeticsClass.slot_key_to_avatar_slot("upper", "AvatarDeco/A06_30_0001") == 3, "TV-C7: upper -> slot 3")
+	_assert(CosmeticsClass.slot_key_to_avatar_slot("pants", "AvatarDeco/A02_40_0001") == 4, "TV-C7: pants -> slot 4")
+	_assert(CosmeticsClass.slot_key_to_avatar_slot("back", "AvatarDeco/A02_50_0001") == 5, "TV-C7: back -> slot 5")
+	_assert(CosmeticsClass.slot_key_to_avatar_slot("shoes", "AvatarDeco/A02_60_0001") == 6, "TV-C7: shoes -> slot 6")
+
+	# 0x8BE9E1 cross-conflict: CharDeco(12) slot 0 clears AvatarDeco(19) slots [4,6,11,12] + CharDeco slot 1
+	var c := CosmeticsClass.new()
+	c.equip_slot(4, "AvatarDeco/A02_40_0001")
+	c.equip_slot(6, "AvatarDeco/A02_60_0001")
+	var res: Dictionary = c.equip_char_deco_slot(0, "CharDeco/CharDeco_A0001")
+	_assert((res["avatar"] as Array).has(4) and (res["avatar"] as Array).has(6), "TV-C7: CharDeco 0 clears AvatarDeco 4 & 6")
+	c.equip_char_deco_slot(1, "CharDeco/CharDeco_A0002")
+	var res_cd: Dictionary = c.equip_char_deco_slot(0, "CharDeco/CharDeco_A0001")
+	_assert((res_cd["char_deco"] as Array).has(1) and c.char_deco_slots[1] == "", "TV-C7: CharDeco 0 clears CharDeco 1")
+	# Equipping AvatarDeco slot 11 (41) clears CharDeco slots [0, 1]
+	c.equip_slot(11, "AvatarDeco/A02_41_0001")
+	_assert(c.char_deco_slots[0] == "", "TV-C7: AvatarDeco 11 clears CharDeco 0")
+
+	var bb := BomberBaseClass.new()
+	bb.apply_avatar_cosmetics({
+		"hat": "AvatarDeco/A02_10_0001",
+		"face": "AvatarDeco/A02_20_0001",
+		"upper": "AvatarDeco/A06_30_0001",
+		"back": "AvatarDeco/A02_50_0001",
+		"cloth": "AvatarDeco/A02_41_0001",
+	})
+	_assert(bb.cosmetics.slots[1] == "AvatarDeco/A02_10_0001", "TV-C7: apply_avatar_cosmetics hat -> slot 1")
+	_assert(bb.cosmetics.slots[2] == "AvatarDeco/A02_20_0001", "TV-C7: apply_avatar_cosmetics face -> slot 2")
+	_assert(bb.cosmetics.slots[3] == "AvatarDeco/A06_30_0001", "TV-C7: apply_avatar_cosmetics upper -> slot 3")
+	_assert(bb.cosmetics.slots[5] == "AvatarDeco/A02_50_0001", "TV-C7: apply_avatar_cosmetics back -> slot 5")
+	_assert(bb.cosmetics.slots[11] == "AvatarDeco/A02_41_0001", "TV-C7: apply_avatar_cosmetics cloth(41) -> slot 11")
+	_assert(CosmeticsClass.parse_char_deco_slot("CharDeco/CharDeco_G0001") == 6, "TV-C7: CharDeco_G -> slot 6")
+	bb.apply_avatar_cosmetics({
+		"cloth": "AvatarDeco/A02_41_0001",
+		"char_deco": "CharDeco/CharDeco_G0001",
+	})
+	_assert(bb.cosmetics.slots[11] == "AvatarDeco/A02_41_0001" and bb.cosmetics.char_deco_slots[6] == "CharDeco/CharDeco_G0001", "TV-C7: CharDeco_G(6) does not clear cloth(41)")
+	bb.free()
+
+func _test_tv_c8_composite_draw_order() -> void:
+	var sdb: Node = SpriteDBScript.new()
+	sdb.name = "SpriteDB"
+	root.add_child(sdb)
+	var blue := Color(0.0, 0.0, 1.0, 1.0)
+	for prefix: String in ["C08", "C09", "C10"]:
+		var full_f: Dictionary = sdb.get_character_frame(prefix, "Blink", 0, false, false, blue)
+		var no_hat_f: Dictionary = sdb.get_character_frame(prefix, "Blink", 0, false, true, blue)
+		_assert(not full_f.is_empty() and full_f.get("adjust_texture") == null and full_f.get("static_texture") != null, "TV-C8: %s Blink composite bakes static_texture with null adjust_texture" % prefix)
+		var full_img: Image = (full_f["static_texture"] as Texture2D).get_image()
+		var no_hat_img: Image = (no_hat_f["static_texture"] as Texture2D).get_image()
+		var c_static: Dictionary = sdb.get_frame("Character/%s-Blink_CLayerStatic" % prefix, 0)
+		var c_adjust: Dictionary = sdb.get_frame("Character/%s-Blink_CLayerAdjust" % prefix, 0)
+		var pivot: Vector2 = full_f["offset"]
+		var checked_overlap := false
+		for y in range(full_img.get_height()):
+			for x in range(full_img.get_width()):
+				if no_hat_img.get_pixel(x, y).a < 0.9:
+					continue
+				# Check if CLayerAdjust or CLayerStatic has an opaque pixel at (x, y)
+				var c_hit := false
+				if not c_adjust.is_empty() and c_adjust.get("image") != null:
+					var ai: Image = c_adjust["image"]
+					var ax: int = x - int(pivot.x - c_adjust["offset"].x)
+					var ay: int = y - int(pivot.y - c_adjust["offset"].y)
+					if ax >= 0 and ay >= 0 and ax < ai.get_width() and ay < ai.get_height() and ai.get_pixel(ax, ay).a > 0.9:
+						c_hit = true
+				if not c_hit and not c_static.is_empty() and c_static.get("image") != null:
+					var si: Image = c_static["image"]
+					var sx: int = x - int(pivot.x - c_static["offset"].x)
+					var sy: int = y - int(pivot.y - c_static["offset"].y)
+					if sx >= 0 and sy >= 0 and sx < si.get_width() and sy < si.get_height() and si.get_pixel(sx, sy).a > 0.9:
+						c_hit = true
+				if c_hit:
+					var fp: Color = full_img.get_pixel(x, y)
+					var np: Color = no_hat_img.get_pixel(x, y)
+					if not fp.is_equal_approx(np):
+						checked_overlap = true
+						break
+			if checked_overlap:
+				break
+		_assert(checked_overlap, "TV-C8: %s _C (hair/hat) occludes _A (face) at overlapping pixels" % prefix)
 	sdb.queue_free()

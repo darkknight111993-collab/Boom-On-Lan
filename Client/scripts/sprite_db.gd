@@ -67,6 +67,10 @@ func _sprite(sprite_path: String) -> Variant:
 		_meta[sprite_path] = _read_json(dir.path_join("sprite.json"))
 	return _meta[sprite_path]
 
+func get_frame_count(sprite_path: String) -> int:
+	var m: Variant = _sprite(sprite_path)
+	return m.frames.size() if m != null and m.has("frames") else 0
+
 func _image(file: String) -> Image:
 	if not _img_cache.has(file):
 		_img_cache[file] = Image.load_from_file(file) if FileAccess.file_exists(file) else null
@@ -198,13 +202,33 @@ func get_character_portrait(char_prefix: String, is_dead: bool = false) -> Textu
 			return f["texture"]
 	return null
 
-func get_character_frame(char_prefix: String, action: String = "WalkDown", frame: int = 0, hide_body: bool = false, hide_hat: bool = false) -> Dictionary:
+static func _blend_image_onto(dst: Image, src_raw: Image, pos: Vector2i, tint: Color = Color(-1.0, -1.0, -1.0, -1.0)) -> void:
+	if src_raw == null:
+		return
+	var src: Image = src_raw
+	if src.get_format() != Image.FORMAT_RGBA8 or tint.a >= 0.0:
+		src = src_raw.duplicate()
+		if src.get_format() != Image.FORMAT_RGBA8:
+			src.convert(Image.FORMAT_RGBA8)
+	if tint.a >= 0.0:
+		# In BnB, LayerAdjust assets are authored in red; normalize to grayscale luminance then tint.
+		for y in src.get_height():
+			for x in src.get_width():
+				var col := src.get_pixel(x, y)
+				if col.a > 0.001:
+					var lum: float = maxf(col.r, maxf(col.g, col.b))
+					src.set_pixel(x, y, Color(lum * tint.r, lum * tint.g, lum * tint.b, col.a * tint.a))
+	dst.blend_rect(src, Rect2i(0, 0, src.get_width(), src.get_height()), pos)
+
+func get_character_frame(char_prefix: String, action: String = "WalkDown", frame: int = 0, hide_body: bool = false, hide_hat: bool = false, team_color: Color = Color(-1.0, -1.0, -1.0, -1.0)) -> Dictionary:
 	if char_prefix.begins_with("Character/"):
 		char_prefix = char_prefix.substr(10)
-	var key := "%s#%s#%d#%d%d" % [char_prefix, action, frame, 1 if hide_body else 0, 1 if hide_hat else 0]
+	var tint_key: String = team_color.to_html() if team_color.a >= 0.0 else "raw"
+	var key := "%s#%s#%d#%d%d#%s" % [char_prefix, action, frame, 1 if hide_body else 0, 1 if hide_hat else 0, tint_key]
 	if _char_frame_cache.has(key):
 		return _char_frame_cache[key]
 
+	var ordered_layers: Array[Dictionary] = []
 	var adjust_frames: Array = []
 	var static_frames: Array = []
 	var cw := 0
@@ -223,6 +247,8 @@ func get_character_frame(char_prefix: String, action: String = "WalkDown", frame
 			static_frames.append(sf)
 			if cw == 0 and sf.has("canvas_size"):
 				cw = int(sf.canvas_size.x); ch = int(sf.canvas_size.y); pivot = sf.pivot
+		if not sf.is_empty() or not af.is_empty():
+			ordered_layers.append({"static": sf, "adjust": af})
 	# 2. Actions stored without _A/_B/_C suffix (Die, Faint, Ghost, GhostInOut, Attack, Flag, Locking, AttackB_*)
 	elif NO_ABC_ACTIONS.has(action):
 		var af := get_frame("Character/%s-%sLayerAdjust" % [char_prefix, action], frame)
@@ -239,6 +265,8 @@ func get_character_frame(char_prefix: String, action: String = "WalkDown", frame
 			static_frames.append(sf)
 			if cw == 0 and sf.has("canvas_size"):
 				cw = int(sf.canvas_size.x); ch = int(sf.canvas_size.y); pivot = sf.pivot
+		if not sf.is_empty() or not af.is_empty():
+			ordered_layers.append({"static": sf, "adjust": af})
 	else:
 		# Handle B01 Walking* naming (B01-WalkingDown_ALayerStatic vs WalkDown)
 		var eff_action := action
@@ -250,41 +278,40 @@ func get_character_frame(char_prefix: String, action: String = "WalkDown", frame
 				if FileAccess.file_exists(alt_dir.path_join("sprite.json")):
 					eff_action = alt_act
 
-		var adjust_layer_names: Array[String] = []
-		var static_layer_names: Array[String] = []
+		# Exact CA.exe slot draw order (0x58ED4D + 0x58EF7E + 0x5C9741):
+		# _A (slot 0, Head/Face) -> _B (slot 2, Body) -> _C (slot 4, Hair/Hat)
+		var part_order: Array[String] = ["A"]
 		if not hide_body:
-			adjust_layer_names.append("BLayerAdjust")
-			static_layer_names.append("BLayerStatic")
+			part_order.append("B")
 		if not hide_hat:
-			adjust_layer_names.append("CLayerAdjust")
-			static_layer_names.append("CLayerStatic")
-		adjust_layer_names.append("ALayerAdjust")
-		static_layer_names.append("ALayerStatic")
+			part_order.append("C")
 
 		var fallback_walk := "WalkingDown" if eff_action.begins_with("Walking") else "WalkDown"
-		for l_name in adjust_layer_names:
-			var sp := "Character/%s-%s_%s" % [char_prefix, eff_action, l_name]
-			var f := get_frame(sp, frame)
-			if f.is_empty() and l_name == "ALayerAdjust":
-				f = get_frame("Character/%s-%sLayerAdjust" % [char_prefix, eff_action], frame)
-			if f.is_empty() and eff_action != fallback_walk:
-				f = get_frame("Character/%s-%s_%s" % [char_prefix, fallback_walk, l_name], 0)
-			if not f.is_empty():
-				adjust_frames.append(f)
-				if cw == 0 and f.has("canvas_size"):
-					cw = int(f.canvas_size.x); ch = int(f.canvas_size.y); pivot = f.pivot
+		for part: String in part_order:
+			var a_name := "%sLayerAdjust" % part
+			var af := get_frame("Character/%s-%s_%s" % [char_prefix, eff_action, a_name], frame)
+			if af.is_empty() and part == "A":
+				af = get_frame("Character/%s-%sLayerAdjust" % [char_prefix, eff_action], frame)
+			if af.is_empty() and eff_action != fallback_walk:
+				af = get_frame("Character/%s-%s_%s" % [char_prefix, fallback_walk, a_name], 0)
+			if not af.is_empty():
+				adjust_frames.append(af)
+				if cw == 0 and af.has("canvas_size"):
+					cw = int(af.canvas_size.x); ch = int(af.canvas_size.y); pivot = af.pivot
 
-		for l_name in static_layer_names:
-			var sp := "Character/%s-%s_%s" % [char_prefix, eff_action, l_name]
-			var f := get_frame(sp, frame)
-			if f.is_empty() and l_name == "ALayerStatic":
-				f = get_frame("Character/%s-%sLayerStatic" % [char_prefix, eff_action], frame)
-			if f.is_empty() and eff_action != fallback_walk:
-				f = get_frame("Character/%s-%s_%s" % [char_prefix, fallback_walk, l_name], 0)
-			if not f.is_empty():
-				static_frames.append(f)
-				if cw == 0 and f.has("canvas_size"):
-					cw = int(f.canvas_size.x); ch = int(f.canvas_size.y); pivot = f.pivot
+			var s_name := "%sLayerStatic" % part
+			var sf := get_frame("Character/%s-%s_%s" % [char_prefix, eff_action, s_name], frame)
+			if sf.is_empty() and part == "A":
+				sf = get_frame("Character/%s-%sLayerStatic" % [char_prefix, eff_action], frame)
+			if sf.is_empty() and eff_action != fallback_walk:
+				sf = get_frame("Character/%s-%s_%s" % [char_prefix, fallback_walk, s_name], 0)
+			if not sf.is_empty():
+				static_frames.append(sf)
+				if cw == 0 and sf.has("canvas_size"):
+					cw = int(sf.canvas_size.x); ch = int(sf.canvas_size.y); pivot = sf.pivot
+
+			if not sf.is_empty() or not af.is_empty():
+				ordered_layers.append({"static": sf, "adjust": af})
 
 	if adjust_frames.is_empty() and static_frames.is_empty():
 		return {}
@@ -294,18 +321,31 @@ func get_character_frame(char_prefix: String, action: String = "WalkDown", frame
 		ch = 76
 		pivot = Vector2(13, 75)
 
+	if team_color.a >= 0.0:
+		# Exact CA.exe 0x5C9741 + 0x8D5617: per-slot LayerStatic -> tinted LayerAdjust in _A -> _B -> _C order
+		var comp_canvas := Image.create(cw, ch, false, Image.FORMAT_RGBA8)
+		for lp: Dictionary in ordered_layers:
+			var sf: Dictionary = lp.get("static", {})
+			if not sf.is_empty() and sf.get("image") != null:
+				_blend_image_onto(comp_canvas, sf["image"], Vector2i(int(pivot.x - sf.offset.x), int(pivot.y - sf.offset.y)))
+			var af: Dictionary = lp.get("adjust", {})
+			if not af.is_empty() and af.get("image") != null:
+				_blend_image_onto(comp_canvas, af["image"], Vector2i(int(pivot.x - af.offset.x), int(pivot.y - af.offset.y)), team_color)
+		var comp_res := {
+			"adjust_texture": null,
+			"static_texture": ImageTexture.create_from_image(comp_canvas),
+			"offset": pivot,
+			"canvas_size": Vector2(cw, ch),
+		}
+		_char_frame_cache[key] = comp_res
+		return comp_res
+
 	var adj_canvas: Image = null
 	if not adjust_frames.is_empty():
 		adj_canvas = Image.create(cw, ch, false, Image.FORMAT_RGBA8)
 		for af: Dictionary in adjust_frames:
-			var src: Image = af.get("image")
-			if src != null:
-				if src.get_format() != Image.FORMAT_RGBA8:
-					src = src.duplicate()
-					src.convert(Image.FORMAT_RGBA8)
-				var dx: int = int(pivot.x - af.offset.x)
-				var dy: int = int(pivot.y - af.offset.y)
-				adj_canvas.blend_rect(src, Rect2i(0, 0, src.get_width(), src.get_height()), Vector2i(dx, dy))
+			if af.get("image") != null:
+				_blend_image_onto(adj_canvas, af["image"], Vector2i(int(pivot.x - af.offset.x), int(pivot.y - af.offset.y)))
 
 		# In BnB, ALayerAdjust assets are authored in red. Normalize to grayscale luminance
 		# so Godot's modulate cleanly and accurately applies any team color (Red, Blue, Yellow, Green, etc.)
@@ -320,14 +360,8 @@ func get_character_frame(char_prefix: String, action: String = "WalkDown", frame
 	if not static_frames.is_empty():
 		st_canvas = Image.create(cw, ch, false, Image.FORMAT_RGBA8)
 		for sf: Dictionary in static_frames:
-			var src: Image = sf.get("image")
-			if src != null:
-				if src.get_format() != Image.FORMAT_RGBA8:
-					src = src.duplicate()
-					src.convert(Image.FORMAT_RGBA8)
-				var dx: int = int(pivot.x - sf.offset.x)
-				var dy: int = int(pivot.y - sf.offset.y)
-				st_canvas.blend_rect(src, Rect2i(0, 0, src.get_width(), src.get_height()), Vector2i(dx, dy))
+			if sf.get("image") != null:
+				_blend_image_onto(st_canvas, sf["image"], Vector2i(int(pivot.x - sf.offset.x), int(pivot.y - sf.offset.y)))
 
 	var res := {
 		"adjust_texture": ImageTexture.create_from_image(adj_canvas) if adj_canvas != null else null,

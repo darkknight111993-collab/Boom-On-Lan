@@ -13,7 +13,37 @@ extends RefCounted
 const GAME_MODES_PATH := "res://data/game_modes.json"
 const MAP_GROUP_PATH := "res://data/map_group.json"
 const DYNMAP_INFO_PATH := "res://data/fxdynmapinfo.json"
+const MAPS_VI_PATH := "res://data/maps_vi.json"
+const THEME_FX_ROOT := "res://Assets/fx/Theme"
 const CLobbyFlowClass = preload("res://scripts/modes/c_lobby_flow.gd")
+
+const THEME_ICON_ALIASES: Dictionary = {
+	"blackrabbit": "Rabbit",
+	"sweetcandy_bonus": "SweetCandy",
+	"goldflag": "GoldFlagEvent",
+	"goldenbonuswriggle": "Wriggle",
+	"wriggletest_": "Wriggle",
+	"monsnowbear": "MonBear",
+	"super2fighter": "superfighter2",
+	"super2special": "superfighter2",
+	"superspecial": "SuperFighter",
+	"olympicrun": "OlympicRunning",
+	"olympicshoot": "OlympicShooting",
+	"ladder": "ThemeDefault",
+	"tournament": "ThemeDefault",
+	"usercontest": "ThemeDefault",
+	"clovertest_": "Clover",
+	"hiddencatchtest": "Hidden",
+	"fortunestar": "ThemeDefault",
+	"whiteangel": "ThemeDefault",
+	"darkknight": "ThemeDefault",
+	"fighterofthelegend": "SuperFighter",
+	"fighteroflegend": "SuperFighter",
+	"winningstreak_colosseum": "ThemeDefault",
+	"winningstreak_patrit": "Patrit",
+	"shopmap": "Square",
+	"tlshopmap": "Square",
+}
 
 # Exact CA.exe sub_586F9B (0x586F9B) group_id -> Effect/StageChange* ObjectTable names
 const STAGE_CHANGE_EFFECTS_DEFAULT: Dictionary = {
@@ -54,7 +84,8 @@ const MODE_KEY_ALIASES: Dictionary = {
 	"monster": "monster2",
 	"stage_clear": "monster2",
 	"mon_season2": "monster2",
-	"ai_battle": "battle",
+	"ai_battle": "normal",
+	"ca_hero": "normal",
 	"super_fighter": "superf2",
 	"super_fighter2": "superf2",
 	"super_fighter_var": "superf2",
@@ -89,6 +120,11 @@ var _dynmap_catalog: Dictionary = {} # map_code -> reconstructed fxdynmapinfo.js
 var _map_meta: Dictionary = {} # map_code -> explicit override/filter meta from game_modes.json or register_map_meta()
 var _stage_sequences: Dictionary = {} # root_map_code -> Array[String]
 var _stage_change_effects: Dictionary = {} # group_id (int) -> ObjectTable Effect/StageChange* name
+var _maps_vi_exact: Dictionary = {} # exact map_code -> maps_vi.json entry
+var _maps_vi_low: Dictionary = {} # lowercase map_code -> maps_vi.json entry
+var _maps_vi_order: Array[String] = [] # ordered map_codes from maps_vi.json
+var _expanded_groups: Dictionary = {} # sub_category_vi -> bool
+var _theme_dirs_low: Dictionary = {} # lowercase theme folder -> exact folder name in Assets/fx/Theme
 
 func _init(modes_path: String = GAME_MODES_PATH, groups_path: String = MAP_GROUP_PATH, dynmap_path: String = DYNMAP_INFO_PATH) -> void:
 	load_files(modes_path, groups_path, dynmap_path)
@@ -150,7 +186,149 @@ func load_files(modes_path: String = GAME_MODES_PATH, groups_path: String = MAP_
 					for mc in g.get("maps", []):
 						mlist.append(str(mc))
 					map_groups[gname] = mlist
+	_load_maps_vi(MAPS_VI_PATH)
 	return ok
+
+func _load_maps_vi(path: String = MAPS_VI_PATH) -> void:
+	_maps_vi_exact.clear()
+	_maps_vi_low.clear()
+	_maps_vi_order.clear()
+	if path != "" and FileAccess.file_exists(path):
+		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+		if parsed is Array:
+			for rec_v in parsed:
+				if rec_v is Dictionary:
+					var rec: Dictionary = rec_v as Dictionary
+					var mc: String = str(rec.get("map", ""))
+					if mc != "":
+						_maps_vi_exact[mc] = rec
+						_maps_vi_low[mc.to_lower()] = rec
+						_maps_vi_order.append(mc)
+
+func get_maps_by_category_vi(category_vi: String, exclude_codes: Array[String] = []) -> Array[String]:
+	var out: Array[String] = []
+	for mc: String in _maps_vi_order:
+		if exclude_codes.has(mc):
+			continue
+		var rec: Dictionary = _maps_vi_exact.get(mc, {})
+		if str(rec.get("category_vi", "")) == category_vi:
+			out.append(mc)
+	return out
+
+func _ensure_theme_dirs() -> void:
+	if not _theme_dirs_low.is_empty():
+		return
+	for dname: String in DirAccess.get_directories_at(THEME_FX_ROOT):
+		_theme_dirs_low[dname.to_lower()] = dname
+
+func get_map_vi_info(map_code: String) -> Dictionary:
+	if _maps_vi_exact.has(map_code):
+		return _maps_vi_exact[map_code] as Dictionary
+	var low: String = map_code.to_lower()
+	if _maps_vi_low.has(low):
+		return _maps_vi_low[low] as Dictionary
+	return {}
+
+func get_map_name_vi(map_code: String) -> String:
+	var info: Dictionary = get_map_vi_info(map_code)
+	return str(info.get("name_vi", ""))
+
+func get_map_category(map_code: String) -> String:
+	var info: Dictionary = get_map_vi_info(map_code)
+	var cat: String = str(info.get("category_vi", ""))
+	return cat if cat != "" else "Khác"
+
+func get_map_sub_category(map_code: String) -> String:
+	var info: Dictionary = get_map_vi_info(map_code)
+	var sub: String = str(info.get("sub_category_vi", ""))
+	return sub if sub != "" else get_map_theme_prefix(map_code)
+
+func resolve_theme_icon_name(map_code: String) -> String:
+	_ensure_theme_dirs()
+	var info: Dictionary = get_map_vi_info(map_code)
+	var raw_theme: String = str(info.get("theme", ""))
+	if raw_theme == "":
+		raw_theme = get_map_theme_prefix(map_code)
+	var low: String = raw_theme.to_lower()
+	if _theme_dirs_low.has(low):
+		return str(_theme_dirs_low[low])
+	if THEME_ICON_ALIASES.has(low):
+		var alias: String = str(THEME_ICON_ALIASES[low])
+		if _theme_dirs_low.has(alias.to_lower()):
+			return str(_theme_dirs_low[alias.to_lower()])
+	if low.begins_with("bonus"):
+		return "Bonus"
+	if low.begins_with("rpg"):
+		return "RPG"
+	if low.begins_with("mons2sand"):
+		return "MonS2Sand"
+	if low.begins_with("lobby"):
+		return "Square"
+	if low.begins_with("nxcl_") or low.begins_with("ws_"):
+		var parts: PackedStringArray = raw_theme.split("_", false)
+		if parts.size() >= 2:
+			var sub_low: String = parts[1].to_lower()
+			if _theme_dirs_low.has(sub_low):
+				return str(_theme_dirs_low[sub_low])
+	return "ThemeDefault"
+
+func is_group_expanded(group_name: String) -> bool:
+	return bool(_expanded_groups.get(group_name, false))
+
+func set_group_expanded(group_name: String, expanded: bool) -> void:
+	_expanded_groups[group_name] = expanded
+
+func toggle_group_expanded(group_name: String) -> bool:
+	var next: bool = not is_group_expanded(group_name)
+	_expanded_groups[group_name] = next
+	return next
+
+func build_map_tree(map_list: Array[String], name_resolver: Callable = Callable()) -> Array[Dictionary]:
+	# Mirrors CA.exe 0x6E0D2C + 0x6E0A92: 2-level list (group header indent=0, child maps indent=13)
+	var grouped: Dictionary = {} # sub_category_vi -> Array[String]
+	var cat_of_group: Dictionary = {}
+	for mc: String in map_list:
+		var gname: String = get_map_sub_category(mc)
+		if not grouped.has(gname):
+			grouped[gname] = [] as Array[String]
+			cat_of_group[gname] = get_map_category(mc)
+		(grouped[gname] as Array[String]).append(mc)
+
+	var gnames: Array = grouped.keys()
+	gnames.sort_custom(func(a: Variant, b: Variant) -> bool:
+		return vn_sort_key(str(a)).naturalnocasecmp_to(vn_sort_key(str(b))) < 0
+	)
+
+	var rows: Array[Dictionary] = []
+	for gv: Variant in gnames:
+		var gname: String = str(gv)
+		var gmaps: Array[String] = sort_maps_by_name(grouped[gname] as Array[String], name_resolver)
+		if gmaps.is_empty():
+			continue
+		var expanded: bool = is_group_expanded(gname)
+		var rep_code: String = gmaps[0]
+		rows.append({
+			"kind": "group",
+			"group": gname,
+			"category": str(cat_of_group.get(gname, "")),
+			"map_code": rep_code,
+			"maps": gmaps,
+			"count": gmaps.size(),
+			"expanded": expanded,
+			"theme_icon": resolve_theme_icon_name(rep_code),
+			"indent": 0,
+		})
+		if expanded:
+			for mc: String in gmaps:
+				rows.append({
+					"kind": "map",
+					"group": gname,
+					"category": str(cat_of_group.get(gname, "")),
+					"map_code": mc,
+					"theme_icon": resolve_theme_icon_name(mc),
+					"indent": 13,
+				})
+	return rows
 
 func get_game_modes() -> Array:
 	return modes
@@ -390,10 +568,23 @@ func get_maps(component_id: int, channel_strategy: String = "normal", mode_filte
 	elif mode_filter == MODE_FILTER_PRACTICE_SOLO:
 		list = get_map_group("PraticeMapGroup")
 	if list.is_empty():
-		var mode_key: String = CLobbyFlowClass.component_id_to_mode_key(component_id)
-		list = get_maps_for_mode(mode_key, show_all)
-		if list.is_empty() and mode_key != "normal":
-			list = get_maps_for_mode("normal", show_all)
+		# Đại Chiến (0, 10, 11, 12, 13) & AI Battle (16, 32) use "Bản đồ thông thường" from maps_vi.json
+		if component_id in [0, 10, 11, 12, 13, 16, 32] and not _maps_vi_order.is_empty():
+			list = get_maps_by_category_vi("Bản đồ thông thường", ["DarkKnight01"])
+			if show_all:
+				var seen_n: Dictionary = {}
+				for mc: String in list:
+					seen_n[mc] = true
+				for mc_ext in get_mode_info("normal").get("extended_maps", []):
+					var s: String = str(mc_ext)
+					if not seen_n.has(s):
+						seen_n[s] = true
+						list.append(s)
+		else:
+			var mode_key: String = CLobbyFlowClass.component_id_to_mode_key(component_id)
+			list = get_maps_for_mode(mode_key, show_all)
+			if list.is_empty() and mode_key != "normal":
+				list = get_maps_for_mode("normal", show_all)
 	var pref_low: String = theme_prefix.strip_edges().to_lower()
 	if pref_low != "":
 		var themed: Array[String] = []

@@ -13,12 +13,14 @@ var _selected_map := ""
 var _map_show_all := false
 var _map_theme_filter := ""
 var _map_codes: Array[String] = []
+var _map_tree_rows: Array[Dictionary] = []
 var _map_scroll_offset := 0
 var _map_hover_row := -1
 const MAP_RENEW_ROWS := 21
 const MAP_RENEW_ROW_Y0 := 124
 const MAP_RENEW_ROW_STEP := 14
 const MAP_RENEW_BAR_X := 195
+const MAP_RENEW_TREE_X := 193
 const MAP_RENEW_BOOKMARK_X := 427
 const MAP_RENEW_SCROLL_RECT := Rect2(500, 124, 19, 303)
 var _pending_mode := "normal"
@@ -403,37 +405,39 @@ func _populate_map_list(panel: Control) -> void:
 		header_lbl.text = "Bản đồ (%s) - %d bản đồ" % [mode_vn, maps.size()]
 
 	_selected_map = Session.selected_map
+	var typed_maps: Array[String] = []
+	for m_v in maps:
+		typed_maps.append(str(m_v))
+	if not typed_maps.has(_selected_map) and typed_maps.size() > 0:
+		var def_map: String = str(mode_info.get("default_map", typed_maps[0]))
+		_selected_map = def_map if typed_maps.has(def_map) else typed_maps[0]
+
+	var map_man := Session.get_map_man()
+	if _selected_map != "":
+		map_man.set_group_expanded(map_man.get_map_sub_category(_selected_map), true)
+
+	_map_codes = typed_maps
+	_map_tree_rows = map_man.build_map_tree(typed_maps, func(c: String) -> String: return Session.get_map_name_vn(c))
+	var sel_idx := 0
+	for i in _map_tree_rows.size():
+		var row: Dictionary = _map_tree_rows[i]
+		if str(row.get("kind", "")) == "map" and str(row.get("map_code", "")) == _selected_map:
+			sel_idx = i
+			break
+
 	var fallback_icon: Texture2D = null
 	var f0 := SpriteDB.get_frame("Prepare/Dlg_PRE-SelMapListIcon", 0)
 	if not f0.is_empty():
 		fallback_icon = f0.texture
-	_map_codes.clear()
-	var sel_idx := 0
-	var found_selected := false
-	for i in maps.size():
-		var code := str(maps[i])
-		_map_codes.append(code)
-		if code == _selected_map:
-			sel_idx = i
-			found_selected = true
-	if not found_selected and _map_codes.size() > 0:
-		var def_map: String = str(mode_info.get("default_map", _map_codes[0]))
-		for i in _map_codes.size():
-			if _map_codes[i] == def_map:
-				sel_idx = i
-				_selected_map = def_map
-				break
-		if not found_selected and _selected_map == Session.selected_map:
-			_selected_map = _map_codes[sel_idx]
 
-	# Use exact 0x648F3F 21-row Renew bar UI (SelMapBar_Renew + OverMapBar_Renew + Icon_BookMark_Renew)
+	# Use exact 0x648F3F 21-row Renew bar UI (SelMapBar_Renew + OverMapBar_Renew + Icon_BookMark_Renew + SelMapListIcon + Theme/*)
 	il.visible = false
 	_ensure_map_renew_ui(panel, fallback_icon)
-	var max_scroll := maxi(0, _map_codes.size() - MAP_RENEW_ROWS)
+	var max_scroll := maxi(0, _map_tree_rows.size() - MAP_RENEW_ROWS)
 	_map_scroll_offset = clampi(sel_idx - 4, 0, max_scroll)
 	_refresh_map_renew_rows(panel)
-	if _map_codes.size() > 0:
-		_update_map_info(panel, _map_codes[sel_idx])
+	if _selected_map != "":
+		_update_map_info(panel, _selected_map)
 
 func _ensure_map_renew_ui(panel: Control, list_icon: Texture2D) -> void:
 	if panel.get_node_or_null("MapRenewContainer") != null:
@@ -451,7 +455,7 @@ func _ensure_map_renew_ui(panel: Control, list_icon: Texture2D) -> void:
 	wheel.size = Vector2(304, MAP_RENEW_ROWS * MAP_RENEW_ROW_STEP + 6)
 	wheel.gui_input.connect(func(ev: InputEvent) -> void:
 		if ev is InputEventMouseButton and ev.pressed:
-			var max_sc := maxi(0, _map_codes.size() - MAP_RENEW_ROWS)
+			var max_sc := maxi(0, _map_tree_rows.size() - MAP_RENEW_ROWS)
 			if ev.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 				_map_scroll_offset = clampi(_map_scroll_offset + 3, 0, max_sc)
 				_refresh_map_renew_rows(panel)
@@ -460,6 +464,8 @@ func _ensure_map_renew_ui(panel: Control, list_icon: Texture2D) -> void:
 				_refresh_map_renew_rows(panel)
 	)
 	root.add_child(wheel)
+
+	var vn_font: Font = load("res://fonts/cxuni.fnt") if ResourceLoader.exists("res://fonts/cxuni.fnt") else null
 
 	for r in range(MAP_RENEW_ROWS):
 		var ry := MAP_RENEW_ROW_Y0 + r * MAP_RENEW_ROW_STEP
@@ -479,8 +485,8 @@ func _ensure_map_renew_ui(panel: Control, list_icon: Texture2D) -> void:
 
 		var ico := TextureRect.new()
 		ico.name = "Icon"
-		ico.position = Vector2(4, 1)
-		ico.size = Vector2(12, 12)
+		ico.position = Vector2(20, 0)
+		ico.size = Vector2(14, 14)
 		ico.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		ico.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		ico.texture = list_icon
@@ -489,12 +495,37 @@ func _ensure_map_renew_ui(panel: Control, list_icon: Texture2D) -> void:
 
 		var lbl := Label.new()
 		lbl.name = "Lbl"
-		lbl.position = Vector2(20, -1)
-		lbl.size = Vector2(208, 15)
-		lbl.add_theme_font_size_override("font_size", 10)
+		lbl.position = Vector2(36, -1)
+		lbl.size = Vector2(114, 15)
+		if vn_font:
+			lbl.add_theme_font_override("font", vn_font)
+		lbl.add_theme_font_size_override("font_size", 11)
 		lbl.add_theme_color_override("font_color", Color.WHITE)
+		lbl.clip_text = true
 		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		row_btn.add_child(lbl)
+
+		var mode_lbl := Label.new()
+		mode_lbl.name = "ModeLbl"
+		mode_lbl.position = Vector2(150, -1)
+		mode_lbl.size = Vector2(42, 15)
+		if vn_font:
+			mode_lbl.add_theme_font_override("font", vn_font)
+		mode_lbl.add_theme_font_size_override("font_size", 10)
+		mode_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		mode_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row_btn.add_child(mode_lbl)
+
+		var max_lbl := Label.new()
+		max_lbl.name = "MaxLbl"
+		max_lbl.position = Vector2(194, -1)
+		max_lbl.size = Vector2(34, 15)
+		if vn_font:
+			max_lbl.add_theme_font_override("font", vn_font)
+		max_lbl.add_theme_font_size_override("font_size", 10)
+		max_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		max_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row_btn.add_child(max_lbl)
 
 		var row_i: int = r
 		row_btn.mouse_entered.connect(func() -> void:
@@ -508,7 +539,7 @@ func _ensure_map_renew_ui(panel: Control, list_icon: Texture2D) -> void:
 		)
 		row_btn.gui_input.connect(func(ev: InputEvent) -> void:
 			if ev is InputEventMouseButton and ev.pressed:
-				var max_sc := maxi(0, _map_codes.size() - MAP_RENEW_ROWS)
+				var max_sc := maxi(0, _map_tree_rows.size() - MAP_RENEW_ROWS)
 				if ev.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 					_map_scroll_offset = clampi(_map_scroll_offset + 3, 0, max_sc)
 					_refresh_map_renew_rows(panel)
@@ -517,18 +548,42 @@ func _ensure_map_renew_ui(panel: Control, list_icon: Texture2D) -> void:
 					_refresh_map_renew_rows(panel)
 				elif ev.button_index == MOUSE_BUTTON_LEFT and ev.double_click:
 					var idx := _map_scroll_offset + row_i
-					if idx >= 0 and idx < _map_codes.size():
-						_selected_map = _map_codes[idx]
-						on_action("dialog:submit_select_map")
+					if idx >= 0 and idx < _map_tree_rows.size():
+						var rinfo: Dictionary = _map_tree_rows[idx]
+						if str(rinfo.get("kind", "")) == "map":
+							_selected_map = str(rinfo.get("map_code", ""))
+							on_action("dialog:submit_select_map")
 		)
 		row_btn.pressed.connect(func() -> void:
 			var idx := _map_scroll_offset + row_i
-			if idx >= 0 and idx < _map_codes.size():
-				_selected_map = _map_codes[idx]
+			if idx >= 0 and idx < _map_tree_rows.size():
+				var rinfo: Dictionary = _map_tree_rows[idx]
+				var kind: String = str(rinfo.get("kind", "map"))
+				_selected_map = str(rinfo.get("map_code", ""))
+				if kind == "group" and not bool(rinfo.get("expanded", false)):
+					var gname: String = str(rinfo.get("group", ""))
+					Session.get_map_man().set_group_expanded(gname, true)
+					_rebuild_map_tree_keep_scroll()
 				_update_map_info(panel, _selected_map)
 				_refresh_map_renew_rows(panel)
 		)
 		root.add_child(row_btn)
+
+		var tree_btn := TextureButton.new()
+		tree_btn.name = "TreeBtn%d" % r
+		tree_btn.position = Vector2(MAP_RENEW_TREE_X, ry - 1)
+		tree_btn.size = Vector2(21, 14)
+		tree_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		tree_btn.pressed.connect(func() -> void:
+			var idx := _map_scroll_offset + row_i
+			if idx >= 0 and idx < _map_tree_rows.size():
+				var rinfo: Dictionary = _map_tree_rows[idx]
+				if str(rinfo.get("kind", "")) == "group":
+					Session.get_map_man().toggle_group_expanded(str(rinfo.get("group", "")))
+					_rebuild_map_tree_keep_scroll()
+					_refresh_map_renew_rows(panel)
+		)
+		root.add_child(tree_btn)
 
 		var bm := TextureButton.new()
 		bm.name = "MapRowBM%d" % r
@@ -536,12 +591,14 @@ func _ensure_map_renew_ui(panel: Control, list_icon: Texture2D) -> void:
 		bm.size = Vector2(21, 14)
 		bm.pressed.connect(func() -> void:
 			var idx := _map_scroll_offset + row_i
-			if idx >= 0 and idx < _map_codes.size():
-				var code: String = _map_codes[idx]
-				Session.bookmarked_maps[code] = not bool(Session.bookmarked_maps.get(code, false))
-				_refresh_map_renew_rows(panel)
-				if code == _selected_map:
-					_update_map_info(panel, code)
+			if idx >= 0 and idx < _map_tree_rows.size():
+				var rinfo: Dictionary = _map_tree_rows[idx]
+				if str(rinfo.get("kind", "")) == "map":
+					var code: String = str(rinfo.get("map_code", ""))
+					Session.bookmarked_maps[code] = not bool(Session.bookmarked_maps.get(code, false))
+					_refresh_map_renew_rows(panel)
+					if code == _selected_map:
+						_update_map_info(panel, code)
 		)
 		root.add_child(bm)
 
@@ -557,32 +614,52 @@ func _ensure_map_renew_ui(panel: Control, list_icon: Texture2D) -> void:
 	)
 	root.add_child(vsb)
 
+func _rebuild_map_tree_keep_scroll() -> void:
+	var map_man := Session.get_map_man()
+	_map_tree_rows = map_man.build_map_tree(_map_codes, func(c: String) -> String: return Session.get_map_name_vn(c))
+	var max_sc := maxi(0, _map_tree_rows.size() - MAP_RENEW_ROWS)
+	_map_scroll_offset = clampi(_map_scroll_offset, 0, max_sc)
+
 func _refresh_map_renew_rows(panel: Control) -> void:
 	var root := panel.get_node_or_null("MapRenewContainer")
 	if root == null:
 		return
 	var vsb := root.get_node_or_null("MapRenewScroll") as VScrollBar
 	if vsb:
-		var max_sc := maxi(0, _map_codes.size() - MAP_RENEW_ROWS)
-		vsb.max_value = float(maxi(1, _map_codes.size()))
+		var max_sc := maxi(0, _map_tree_rows.size() - MAP_RENEW_ROWS)
+		vsb.max_value = float(maxi(1, _map_tree_rows.size()))
 		vsb.page = float(MAP_RENEW_ROWS)
 		vsb.set_value_no_signal(float(clampi(_map_scroll_offset, 0, max_sc)))
 	var sel_bar := SpriteDB.get_frame("Prepare/Dlg_PRE-SelMapBar_Renew", 0)
 	var over_bar := SpriteDB.get_frame("Prepare/Dlg_PRE-OverMapBar_Renew", 0)
 	var bm_off := SpriteDB.get_frame("Prepare/Dlg_PRE-Icon_BookMark_Renew", 0)
 	var bm_on := SpriteDB.get_frame("Prepare/Dlg_PRE-Icon_BookMark_Renew", 1)
+	var tree_closed := SpriteDB.get_frame("Prepare/Dlg_PRE-SelMapListIcon", 0)
+	var tree_open := SpriteDB.get_frame("Prepare/Dlg_PRE-SelMapListIcon", 1)
+	var map_man := Session.get_map_man()
 	for r in range(MAP_RENEW_ROWS):
 		var row_btn := root.get_node_or_null("MapRow%d" % r) as Button
+		var tree_btn := root.get_node_or_null("TreeBtn%d" % r) as TextureButton
 		var bm := root.get_node_or_null("MapRowBM%d" % r) as TextureButton
 		var idx := _map_scroll_offset + r
-		if idx < 0 or idx >= _map_codes.size():
+		if idx < 0 or idx >= _map_tree_rows.size():
 			if row_btn: row_btn.visible = false
+			if tree_btn: tree_btn.visible = false
 			if bm: bm.visible = false
 			continue
-		var code: String = _map_codes[idx]
-		var vn := Session.get_map_name_vn(code)
-		var is_sel := (code == _selected_map)
-		var is_hov := (r == _map_hover_row)
+		var rinfo: Dictionary = _map_tree_rows[idx]
+		var kind: String = str(rinfo.get("kind", "map"))
+		var code: String = str(rinfo.get("map_code", ""))
+		var indent: int = int(rinfo.get("indent", 0))
+		var is_group: bool = (kind == "group")
+		var is_sel: bool = (not is_group and code == _selected_map) or (is_group and code == _selected_map and not bool(rinfo.get("expanded", false)))
+		var is_hov: bool = (r == _map_hover_row)
+		if tree_btn:
+			tree_btn.visible = is_group
+			if is_group:
+				var tf: Dictionary = tree_open if bool(rinfo.get("expanded", false)) else tree_closed
+				if not tf.is_empty():
+					tree_btn.texture_normal = tf.texture
 		if row_btn:
 			row_btn.visible = true
 			var bar := row_btn.get_node("Bar") as TextureRect
@@ -592,15 +669,40 @@ func _refresh_map_renew_rows(panel: Control) -> void:
 				bar.texture = over_bar.texture
 			else:
 				bar.texture = null
+			var ico := row_btn.get_node("Icon") as TextureRect
+			var theme_name: String = str(rinfo.get("theme_icon", "ThemeDefault"))
+			var tf_ico := SpriteDB.get_frame("Theme/" + theme_name, 0)
+			if not tf_ico.is_empty():
+				ico.texture = tf_ico.texture
+			ico.position.x = 20.0 + float(indent)
 			var lbl := row_btn.get_node("Lbl") as Label
-			lbl.text = "%s (%s)" % [vn, code] if vn != code else code
-			lbl.add_theme_color_override("font_color", Color(1.0, 0.96, 0.35) if is_sel else Color.WHITE)
+			lbl.position.x = 36.0 + float(indent)
+			lbl.size.x = 114.0 - float(indent)
+			var mode_lbl := row_btn.get_node("ModeLbl") as Label
+			var max_lbl := row_btn.get_node("MaxLbl") as Label
+			var col: Color = Color(1.0, 0.85, 0.01) if is_sel else Color(0.06, 1.0, 0.97)
+			if is_group:
+				lbl.text = "%s (%d)" % [str(rinfo.get("group", "")), int(rinfo.get("count", 0))]
+				mode_lbl.text = ""
+				max_lbl.text = ""
+				col = Color(1.0, 0.85, 0.01) if is_sel else Color(1.0, 0.96, 0.72)
+			else:
+				lbl.text = Session.get_map_name_vn(code)
+				var vi: Dictionary = map_man.get_map_vi_info(code)
+				var spawns: int = int(vi.get("spawns", map_man.get_map_max_players(code)))
+				var mg: String = str(vi.get("mode_guess", ""))
+				mode_lbl.text = mg.substr(0, 7) if mg != "" else ""
+				max_lbl.text = "%dP" % spawns
+			lbl.add_theme_color_override("font_color", col)
+			mode_lbl.add_theme_color_override("font_color", col)
+			max_lbl.add_theme_color_override("font_color", col)
 		if bm:
-			bm.visible = true
-			var is_bm := bool(Session.bookmarked_maps.get(code, false))
-			var bf: Dictionary = bm_on if is_bm else bm_off
-			if not bf.is_empty():
-				bm.texture_normal = bf.texture
+			bm.visible = not is_group
+			if not is_group:
+				var is_bm := bool(Session.bookmarked_maps.get(code, false))
+				var bf: Dictionary = bm_on if is_bm else bm_off
+				if not bf.is_empty():
+					bm.texture_normal = bf.texture
 
 func _hydrate_visible_map_icons(il: ItemList) -> void:
 	if not is_instance_valid(il) or il.item_count == 0:

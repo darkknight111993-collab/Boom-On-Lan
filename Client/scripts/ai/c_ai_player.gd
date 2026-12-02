@@ -19,6 +19,7 @@ var last_danger_gen: int = -1
 var last_path_check_tick: int = 0
 var bomb_ready_tick: int = 0
 var last_requested_item: String = ""
+var last_requested_spring_dir: int = -1
 
 func _init(p_player_id: int = -1, p_ai_level: int = 0, p_grid: CGridManClass = null, is_tutorial: bool = false, disable_fight: bool = false) -> void:
 	player_id = p_player_id
@@ -58,13 +59,14 @@ func update_event(ctx: Dictionary, now_tick: int) -> void:
 			var sub: CAIGoalClass = (active as CAIGoalClass.CAIGoalComposite).get_active_subgoal()
 			if sub is CAIGoalClass.CAIGoalMove:
 				var mv := sub as CAIGoalClass.CAIGoalMove
-				if not mv.path.is_empty() and not grid_man.is_path_valid(ctx.get("cell", Vector2i.ZERO), mv.path, now_tick, mv.allow_danger):
+				if not mv.path.is_empty() and not grid_man.is_path_valid(ctx.get("cell", Vector2i.ZERO), mv.path, now_tick, mv.allow_danger, mv.allow_push_box):
 					think.handle_message(3, ctx, now_tick)
 
 func update(ctx: Dictionary, now_tick: int) -> int:
 	# Exact sub_7929E9 (CAIPlayer::Update): returns action bitmask
 	# 0x0F move (1..4 -> L/U/R/D), 0x10 bomb, 0x20 item, 0x1000 stop, 0x2000 wait
 	last_requested_item = ""
+	last_requested_spring_dir = -1
 	if not bool(ctx.get("alive", true)) or think == null:
 		return 0
 	var enriched: Dictionary = ctx
@@ -86,6 +88,7 @@ func update(ctx: Dictionary, now_tick: int) -> int:
 	var res: Dictionary = think.process(enriched, now_tick)
 	var action: int = int(res.get("action", 0))
 	last_requested_item = think.requested_item
+	last_requested_spring_dir = think.requested_spring_dir
 	if not last_requested_item.is_empty():
 		action |= CComponentAddOnAIClass.ACTION_ITEM
 	# Gate bomb placement by cooldown timer (0x792a9a..0x792b39)

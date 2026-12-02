@@ -56,7 +56,9 @@ const _TILE33_BY_NAME := {
 @export var conveyor_speed_px_per_tick: int = 0 # b[12]: pixels per 30ms tick (2 px/tick = 66.67 px/s)
 @export var conveyor_in_mask: int = 0 # b[16]: 1=Left, 2=Up, 4=Right, 8=Down
 @export var conveyor_out_dir: int = -1 # b[20]: 0=Left, 1=Up, 2=Right, 3=Down, 255=-1
-@export var is_special_ground: bool = false # b[24] == 1 (IslandA*)
+@export var is_special_ground: bool = false # b[24] == 1 (IslandA* / Cliff* / Waterway*: no bomb rest / no spring)
+@export var is_chain_explode_ground: bool = false # b[28] != 0 (sub_5BFDF7: Tile03_Ground/Tile07 chain explode)
+@export var is_rail_or_race_ground: bool = false # b[32] != 0 (sub_5BFDFE: Rail00..06 / Tile12_Ground/* speed & no-shadow)
 @export var is_lap_tile: bool = false # b[40] != 0 (sub_5C02AA @ 0x5c0346, sub_72E942 -> CGOTileLap)
 @export var special_ground_param: int = 0 # i16_le(b[42..43]) (sub_5C02AA @ 0x5c0350: Lap idx / GBB choice / 10000 PinGround01)
 @export var is_pin_ground: bool = false # type == 0 and special_ground_param >= 10000 (0x71F913 -> 0x72975F -> 0x58F806)
@@ -122,6 +124,8 @@ static func from_raw(t_name: String, raw_hex: String) -> CTileInfo:
 			var out_d: int = _hex_byte(raw_hex, 20)
 			res.conveyor_out_dir = out_d if out_d < 4 else -1
 			res.is_special_ground = _hex_byte(raw_hex, 24) != 0
+			res.is_chain_explode_ground = _hex_byte(raw_hex, 28) != 0
+			res.is_rail_or_race_ground = _hex_byte(raw_hex, 32) != 0
 			res.is_lap_tile = _hex_byte(raw_hex, 40) != 0
 			res.special_ground_param = _hex_i16_le(raw_hex, 42)
 			res.is_pin_ground = res.special_ground_param >= 10000 # 0x71F913 (Tile16_Ground/PinGround01)
